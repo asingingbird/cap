@@ -27,6 +27,7 @@ namespace cap {
     size_t max_flag_align = 0;
 
     bool show_options = false;
+    bool show_optional_options = false;
     size_t max_option_align = 0;
     std::vector<std::string> required_options;
 
@@ -408,10 +409,10 @@ namespace cap {
           update_present_rules(*flag);
           if (capture_help_flag_ && arg_short == 'h') {
             // Stop parsing and return.
-            return CODE_FOR_HELP;
+            return detail::kCodeForHelp;
           } else if (capture_version_flag_ && arg_short == 'V') {
             // Stop parsing and return.
-            return CODE_FOR_VERSION;
+            return detail::kCodeForVersion;
           }
         }
       }
@@ -538,9 +539,9 @@ namespace cap {
         matched_args_.sequence_.push_back(arg_name);
         update_present_rules(*flag);
         if (capture_help_flag_ && arg_long == "help") {
-          return CODE_FOR_HELP;
+          return detail::kCodeForHelp;
         } else if (capture_version_flag_ && arg_long == "version") {
-          return CODE_FOR_VERSION;
+          return detail::kCodeForVersion;
         } else {
           return 0;
         }
@@ -595,20 +596,7 @@ namespace cap {
     }
 
     void append_default_options() {
-      for (const auto &opt : options_) {
-        if (opt.has_default_ && !matched_args_.is_present(opt.name_)) {
-          matched_arg matched = matched_arg();
-          matched.name_ = opt.name_;
-          matched.occurs_ = 0;
-          matched.arg_type_ = arg_type::OPTION;
-          matched.long_ = opt.long_;
-          matched.short_ = opt.short_;
-          matched.values_.push_back(opt.default_value_);
-          matched.values_reversed_.push_back(false);
-
-          matched_args_.args_.insert({opt.name_, matched});
-        }
-      }
+      append_default_options_into(&matched_args_);
     }
 
     // Carry this (app) parser's matched args into `dst` on the subcommand path. Globals are handled
@@ -633,7 +621,7 @@ namespace cap {
       dst->sequence_.insert(dst->sequence_.begin(), prefix.begin(), prefix.end());
     }
 
-    // Fold this (app) parser's defaulted options into `dst` for any option still absent.
+    // Fold this parser's defaulted options into `dst` for any option still absent.
     void append_default_options_into(arg_matches *dst) const {
       for (const auto &opt : options_) {
         if (opt.has_default_ && dst->args_.find(opt.name_) == dst->args_.end()) {
@@ -641,8 +629,9 @@ namespace cap {
           matched.name_ = opt.name_;
           matched.occurs_ = 0;
           matched.arg_type_ = arg_type::OPTION;
-          matched.long_ = opt.long_;
-          matched.short_ = opt.short_;
+          matched.value_name_ = opt.value_name_;
+          matched.allow_multiple_ = opt.allow_multiple_;
+          matched.can_be_reversed_ = opt.can_be_reversed_;
           matched.values_.push_back(opt.default_value_);
           matched.values_reversed_.push_back(false);
           dst->args_.insert({opt.name_, matched});
@@ -650,7 +639,7 @@ namespace cap {
       }
     }
 
-    arg_matches parse(const std::shared_ptr<std::unordered_set<std::string>> &all_args) {
+    arg_matches parse(const std::shared_ptr<std::unordered_set<std::string>> &all_args, bool defer_rules = false) {
       size_t num_of_args = args_->size();
       matched_args_ = arg_matches();
       pending_subcommand_.clear();
@@ -674,9 +663,6 @@ namespace cap {
       bool options_ended = false;
       while (idx_ < num_of_args) {
         std::string arg = args_->at(idx_++);
-        if (arg.empty()) {
-          continue;
-        }
 
         // Once `--` is seen, all remaining tokens are positional arguments.
         if (options_ended) {
@@ -706,7 +692,7 @@ namespace cap {
         }
 
         // This is a flag or option argument.
-        if (arg[0] == '-') {
+        if (!arg.empty() && arg[0] == '-') {
           size_t arg_length = arg.size();
 
           // An allow_hyphen_values positional that is currently expected claims this `-` token as its
@@ -735,7 +721,7 @@ namespace cap {
               panic(positional_cannot_be_reversed(arg));
             }
             pending_subcommand_ = arg;
-            ret_code = CODE_FOR_SUBCOMMAND;
+            ret_code = detail::kCodeForSubcommand;
             break;
           }
           // Too many positional argument provided.
@@ -751,7 +737,8 @@ namespace cap {
         }
       }
 
-      if (ret_code == CODE_FOR_HELP || ret_code == CODE_FOR_VERSION || ret_code == CODE_FOR_SUBCOMMAND) {
+      if (defer_rules || ret_code == detail::kCodeForHelp || ret_code == detail::kCodeForVersion
+          || ret_code == detail::kCodeForSubcommand) {
         return matched_args_;
       }
       check_present_rules();
@@ -828,17 +815,9 @@ namespace cap {
       for (const auto &flag : flags_) {
         if (!flag.is_hidden_) {
           statistics_.show_flags = true;
-
-          size_t flag_align = 4 /* for 4 spaces indent */;
-          if (flag.short_ != 0) {
-            flag_align += 2 /* for -<flag-short> */;
-          }
-          if (!flag.long_.empty()) {
-            flag_align +=
-                2 /* for `, ` */ + 2 /* for `--` */ + flag.long_.size() + 4 /* indent between argument and help */;
-          }
           // |FLAGS:
           // |    -a, --all    some help text about this flag
+          size_t flag_align = aligned_short_and_long(flag).size() + 4 /* indent between argument and help */;
           statistics_.max_flag_align = (std::max) (statistics_.max_flag_align, flag_align);
         }
       }
@@ -863,17 +842,13 @@ namespace cap {
 
         if (!option.is_hidden_) {
           statistics_.show_options = true;
-
-          size_t option_align = 4 /* for 4 spaces indent */;
-          if (option.short_ != 0) {
-            option_align += 2 /* for -<option-short> */;
+          if (!option.required_) {
+            statistics_.show_optional_options = true;
           }
-          if (!option.long_.empty()) {
-            option_align += 2 /* for `, ` */ + 2 /* for `--` */ + option.long_.size();
-          }
-          option_align += 3 /* for ` <>` */ + value_name.size() + 4 /* indent between argument and help */;
           // |OPTIONS:
           // |    -a, --all <value_name>    some help text about this option
+          size_t option_align = aligned_short_and_long(option).size() + 3 /* for ` <>` */ + value_name.size()
+              + 4 /* indent between argument and help */;
           statistics_.max_option_align = (std::max) (statistics_.max_option_align, option_align);
         }
       }
@@ -917,9 +892,9 @@ namespace cap {
 
       std::string arg;
       if (use_color) {
-        arg = DECORATE(arg_no_color, REGULAR_ARGUMENT_COLOR);
+        arg = detail::decorate(arg_no_color, detail::kRegularArgumentColor);
         if (flag.allow_multiple_) {
-          arg = DECORATE(arg, MULTIPLE_ARGUMENT_COLOR);
+          arg = detail::decorate(arg, detail::kMultipleArgumentColor);
         }
       } else {
         arg = std::move(arg_no_color);
@@ -977,12 +952,12 @@ namespace cap {
       std::string arg;
       if (use_color) {
         if (option.required_) {
-          arg = DECORATE(arg_no_color, REQUIRED_ARGUMENT_COLOR);
+          arg = detail::decorate(arg_no_color, detail::kRequiredArgumentColor);
         } else {
-          arg = DECORATE(arg_no_color, REGULAR_ARGUMENT_COLOR);
+          arg = detail::decorate(arg_no_color, detail::kRegularArgumentColor);
         }
         if (option.allow_multiple_) {
-          arg = DECORATE(arg, MULTIPLE_ARGUMENT_COLOR);
+          arg = detail::decorate(arg, detail::kMultipleArgumentColor);
         }
       } else {
         arg = std::move(arg_no_color);
@@ -1010,12 +985,12 @@ namespace cap {
       std::string arg;
       if (use_color) {
         if (positional.required_) {
-          arg = DECORATE(arg_no_color, REQUIRED_ARGUMENT_COLOR);
+          arg = detail::decorate(arg_no_color, detail::kRequiredArgumentColor);
         } else {
-          arg = DECORATE(arg_no_color, REGULAR_ARGUMENT_COLOR);
+          arg = detail::decorate(arg_no_color, detail::kRegularArgumentColor);
         }
         if (positional.allow_multiple_) {
-          arg = DECORATE(arg, MULTIPLE_ARGUMENT_COLOR);
+          arg = detail::decorate(arg, detail::kMultipleArgumentColor);
         }
       } else {
         arg = std::move(arg_no_color);
@@ -1039,7 +1014,7 @@ namespace cap {
       // Create help text for flag arguments.
       if (!flags_.empty() && statistics_.show_flags) {
         if (use_color) {
-          help_text += DECORATE(std::string("\n\nFLAGS:"), HELP_TYPE_COLOR);
+          help_text += detail::decorate("\n\nFLAGS:", detail::kHelpTypeColor);
         } else {
           help_text += "\n\nFLAGS:";
         }
@@ -1080,7 +1055,7 @@ namespace cap {
       // Create help text for option arguments.
       if (!options_.empty() && statistics_.show_options) {
         if (use_color) {
-          help_text += DECORATE(std::string("\n\nOPTIONS:"), HELP_TYPE_COLOR);
+          help_text += detail::decorate("\n\nOPTIONS:", detail::kHelpTypeColor);
         } else {
           help_text += "\n\nOPTIONS:";
         }
@@ -1120,7 +1095,7 @@ namespace cap {
       // Create help text for positional arguments.
       if (!positionals_.empty()) {
         if (use_color) {
-          help_text += DECORATE(std::string("\n\nARGS:"), HELP_TYPE_COLOR);
+          help_text += detail::decorate("\n\nARGS:", detail::kHelpTypeColor);
         } else {
           help_text += "\n\nARGS:";
         }
@@ -1232,8 +1207,9 @@ namespace cap {
 
     // True if `arg` (a token starting with `-`) names a flag/option this parser knows about. Used to let
     // an allow_hyphen_values positional claim only UNKNOWN `-` tokens, so real options and typo detection
-    // keep working. For a long token the `=value` suffix is ignored; for a short cluster only the first
-    // short character is checked.
+    // keep working. For a long token the `=value` suffix is ignored; for a short token every flag char
+    // must be known (stopping with true as soon as a known short option is hit, since the remainder is
+    // that option's attached value).
     bool is_known_option_token(const std::string &arg) const {
       if (arg.size() < 2 || arg[0] != '-') {
         return false;
@@ -1246,7 +1222,18 @@ namespace cap {
         }
         return existing_arg_longs_.find(lng) != existing_arg_longs_.end();
       }
-      return existing_arg_shorts_.find(arg[1]) != existing_arg_shorts_.end();
+      for (size_t i = 1; i < arg.size(); ++i) {
+        const auto it = existing_arg_shorts_.find(arg[i]);
+        if (it == existing_arg_shorts_.end()) {
+          return false;
+        }
+        for (const auto &opt : options_) {
+          if (opt.name_ == it->second) {
+            return true;
+          }
+        }
+      }
+      return true;
     }
 
 #ifdef CAP_ENABLE_DEBUG
@@ -1280,7 +1267,7 @@ namespace cap {
 
     static bool contains_special_characters(const std::string &str) {
       return !std::all_of(str.begin(), str.end(), [](char c) {
-        return isalnum(c) || c == '-' || c == '_' || c == '.';
+        return std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_' || c == '.';
       });
     }
 
@@ -1291,7 +1278,7 @@ namespace cap {
     }
 
     static void check_short_or_panic(const std::string &name, char sht) {
-      if (!isalnum(sht)) {
+      if (!std::isalnum(static_cast<unsigned char>(sht))) {
         panic(argument_short_invalid(name, sht));
       }
     }
@@ -1340,6 +1327,12 @@ namespace cap {
       }
       if (arg.required_ && arg.has_default_) {
         panic(required_argument_cannot_have_default_value(arg.name_));
+      }
+      if (arg.has_default_ && !arg.possible_values_.empty()) {
+        std::string default_copy = arg.default_value_;
+        if (!is_one_of(&default_copy, arg.possible_values_, arg.case_insensitive_)) {
+          panic(default_value_not_in_possible_values(arg.name_, arg.default_value_, join(arg.possible_values_, ", ")));
+        }
       }
     }
 

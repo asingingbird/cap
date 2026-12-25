@@ -12,11 +12,13 @@
 
 // `CAP_COLORED_LOG` controls whether cap should print colored logs.
 // Note:
-// 1. `CAP_COLORED_LOG` is only affective when `CAP_NO_EXCEPTIONS` is defined.
+// 1. Colors error logs when `CAP_NO_EXCEPTIONS` is defined, and also colors
+//    `warning()` messages regardless of `CAP_NO_EXCEPTIONS`.
 // #define CAP_COLORED_LOG
 
 #include <algorithm>
 #include <cctype>
+#include <cerrno>
 #include <climits>
 #include <cstdint>
 #include <cstdio>
@@ -25,7 +27,6 @@
 #include <memory>
 #include <set>
 #include <sstream>
-#include <stdexcept>
 #include <string>
 #include <type_traits>
 #include <unordered_map>
@@ -37,42 +38,54 @@ namespace cap {
 
   /********** common.hpp **********/
 
-// Return codes.
-#define CODE_FOR_HELP 110
-#define CODE_FOR_VERSION 111
-#define CODE_FOR_SUBCOMMAND 112
+  namespace detail {
+    // Return codes.
+    constexpr int kCodeForHelp = 110;
+    constexpr int kCodeForVersion = 111;
+    constexpr int kCodeForSubcommand = 112;
 
-// Terminal colors.
-#define SGR_RESET "\x1b[0m"
-#define COLOR_BLACK "\x1b[30m"
-#define COLOR_RED "\x1b[31m"
-#define COLOR_GREEN "\x1b[32m"
-#define COLOR_YELLOW "\x1b[33m"
-#define COLOR_BLUE "\x1b[34m"
-#define COLOR_MAGENTA "\x1b[35m"
-#define COLOR_CYAN "\x1b[36m"
-#define COLOR_WHITE "\x1b[37m"
+    // Terminal colors.
+    constexpr const char *kSgrReset = "\x1b[0m";
+    constexpr const char *kColorBlack = "\x1b[30m";
+    constexpr const char *kColorRed = "\x1b[31m";
+    constexpr const char *kColorGreen = "\x1b[32m";
+    constexpr const char *kColorYellow = "\x1b[33m";
+    constexpr const char *kColorBlue = "\x1b[34m";
+    constexpr const char *kColorMagenta = "\x1b[35m";
+    constexpr const char *kColorCyan = "\x1b[36m";
+    constexpr const char *kColorWhite = "\x1b[37m";
 
-#define STYLE_BOLD "\x1b[1m"
-#define STYLE_DIM "\x1b[2m"
-#define STYLE_UNDERLINED "\x1b[4m"
+    constexpr const char *kStyleBold = "\x1b[1m";
+    constexpr const char *kStyleDim = "\x1b[2m";
+    constexpr const char *kStyleUnderlined = "\x1b[4m";
 
-// Adds color and style to a string
-#define DECORATE(text, color) ((color) + (text) + SGR_RESET)
+    constexpr const char *kProgramNameColor = kColorGreen;
+    constexpr const char *kHelpTypeColor = kColorYellow;
+    constexpr const char *kRegularArgumentColor = kColorGreen;
+    constexpr const char *kRequiredArgumentColor = kColorBlue;
+    constexpr const char *kMultipleArgumentColor = kStyleBold;
 
+    // Adds color and style to a string.
+    inline std::string decorate(const std::string &text, const char *color) {
+      return std::string(color) + text + kSgrReset;
+    }
+
+    inline const char *error_level() {
 #ifdef CAP_COLORED_LOG
-#define ERROR_LEVEL "\x1b[31merror: \x1b[0m"
-#define WARNING_LEVEL "\x1b[33mwarning: \x1b[0m"
+      return "\x1b[31merror: \x1b[0m";
 #else
-#define ERROR_LEVEL "error: "
-#define WARNING_LEVEL "warning: "
+      return "error: ";
 #endif
+    }
 
-#define PROGRAM_NAME_COLOR COLOR_GREEN
-#define HELP_TYPE_COLOR COLOR_YELLOW
-#define REGULAR_ARGUMENT_COLOR COLOR_GREEN
-#define REQUIRED_ARGUMENT_COLOR COLOR_BLUE
-#define MULTIPLE_ARGUMENT_COLOR STYLE_BOLD
+    inline const char *warning_level() {
+#ifdef CAP_COLORED_LOG
+      return "\x1b[33mwarning: \x1b[0m";
+#else
+      return "warning: ";
+#endif
+    }
+  } // namespace detail
 
   // Terminal width settings.
   const size_t TERM_WIDTH_MIN = 60;
@@ -96,6 +109,12 @@ namespace cap {
     return pos == std::string::npos ? full_path : full_path.substr(pos + 1);
   }
 
+  // Get the filename from the full path, accepting any separator character in `delims`.
+  inline std::string filename(const std::string &full_path, const char *delims) {
+    std::string::size_type pos = full_path.find_last_of(delims);
+    return pos == std::string::npos ? full_path : full_path.substr(pos + 1);
+  }
+
   inline std::string join(const std::vector<std::string> &strings, const std::string &delim) {
     std::string delimited_string;
     if (strings.empty()) {
@@ -116,7 +135,7 @@ namespace cap {
       for (const auto &candidate : candidates) {
         if (candidate.size() == target->size()
             && std::equal(candidate.begin(), candidate.end(), target->begin(), [](char c1, char c2) {
-                 return std::tolower(c1) == std::tolower(c2);
+                 return std::tolower(static_cast<unsigned char>(c1)) == std::tolower(static_cast<unsigned char>(c2));
                })) {
           *target = candidate;
           return true;
@@ -140,12 +159,14 @@ namespace cap {
       }
       return;
     }
-    size_t last_pos = margin;
+    size_t last_pos = 0;
     size_t max_len = wrap_at - margin;
     const std::string margin_string(margin, ' ');
     const std::string wrap_string = "\n" + margin_string;
     if (add_margin) {
       text->insert(0, margin_string);
+      last_pos = margin;
+      max_len = wrap_at;
     }
 
     while (max_len < text->size()) {
@@ -154,12 +175,12 @@ namespace cap {
 
       // If no space was found, this might be a very long word, cut it off.
       if (last_space_idx == std::string::npos || last_space_idx < last_pos) {
-        it_start = text->begin() + (long) max_len;
+        it_start = text->begin() + static_cast<std::string::difference_type>(max_len);
         it_end = it_start;
         last_space_idx = max_len;
         // If found, replace the space with a newline and some padding space.
       } else {
-        it_start = text->begin() + (long) last_space_idx;
+        it_start = text->begin() + static_cast<std::string::difference_type>(last_space_idx);
         it_end = it_start + 1;
       }
 
@@ -180,13 +201,14 @@ namespace cap {
       if (i == len && content_len == 0) {
         break;
       }
-      std::string line = text.substr(i, content_len + (j == std::string::npos ? 0 : 1));
+      std::string line = text.substr(i, content_len);
       bool is_blank_or_trailing_segment = content_len == 0;
       wrap_line(&line, margin, wrap_at, i != 0 && !is_blank_or_trailing_segment);
       wrapped_text += line;
       if (j == std::string::npos) {
         break;
       }
+      wrapped_text += '\n';
       i = j + 1;
     }
     return wrapped_text;
@@ -204,7 +226,7 @@ namespace cap {
       return msg_.c_str();
     }
 
-    const char *who() {
+    const char *who() const noexcept {
       return arg_.c_str();
     }
 
@@ -214,18 +236,19 @@ namespace cap {
   };
 
   template<typename exp_t, typename std::enable_if<std::is_base_of<std::exception, exp_t>::value>::type * = nullptr>
-  inline void panic(const exp_t &exp) {
+  [[noreturn]] inline void panic(const exp_t &exp) {
 #ifdef CAP_NO_EXCEPTIONS
-    std::string log_msg = ERROR_LEVEL + std::string(exp.what()) + "\n";
+    std::string log_msg = std::string(detail::error_level()) + exp.what() + "\n";
     std::fwrite(log_msg.c_str(), sizeof(char), log_msg.size(), stderr);
-    exit(-1);
+    std::exit(EXIT_FAILURE);
 #else
     throw exp;
 #endif
   }
 
   inline void warning(const std::string &msg) {
-    println(WARNING_LEVEL + msg);
+    std::string log_msg = std::string(detail::warning_level()) + msg + "\n";
+    std::fwrite(log_msg.c_str(), sizeof(char), log_msg.size(), stderr);
   }
 
   class cap_build_exception : public cap_exception {
@@ -400,6 +423,16 @@ namespace cap {
    public:
     explicit cannot_hide_required_arguments(const std::string &arg_name) {
       msg_ = "required arguments cannot be hidden from help text " + arg_name;
+    }
+  };
+
+  class default_value_not_in_possible_values : public cap_build_exception {
+   public:
+    default_value_not_in_possible_values(const std::string &arg_name, const std::string &default_val,
+                                         const std::string &possible_values) {
+      arg_ = arg_name;
+      msg_ = "default value '" + default_val + "' is not valid for argument '" + arg_name + "': it should be one of ["
+          + possible_values + "]";
     }
   };
 
@@ -641,7 +674,7 @@ namespace cap {
   class subcommand;
   class subcommand_builder;
 
-#define MAKE_FRIENDS        \
+#define CAP_MAKE_FRIENDS    \
   friend class parser;      \
   friend class app;         \
   friend class app_builder; \
@@ -663,7 +696,7 @@ namespace cap {
 
   // The representation of a command line argument.
   class arg_base {
-    MAKE_FRIENDS
+    CAP_MAKE_FRIENDS
 
    protected:
     arg_base() = default;
@@ -718,7 +751,7 @@ namespace cap {
   };
 
   class arg_with_value : public arg_base {
-    MAKE_FRIENDS
+    CAP_MAKE_FRIENDS
 
    protected:
     arg_with_value() = default;
@@ -735,16 +768,13 @@ namespace cap {
     // If case_insensitive_ is set, it allows the argument value to pass the check of the possible values, even when
     // the case differs from the specified possible values.
     bool case_insensitive_ = false;
-    // If set, a token starting with `-` is accepted as this argument's value (e.g. a negative number or a
-    // `-`-prefixed expression) instead of being parsed as an option, as long as it is not a known option.
-    bool allow_hyphen_values_ = false;
   };
 
   class flag_builder;
 
   class flag : public arg_base {
     friend class flag_builder;
-    MAKE_FRIENDS
+    CAP_MAKE_FRIENDS
 
    public:
     // Builds a `flag` with a specific flag name, the name cannot be empty.
@@ -890,7 +920,7 @@ namespace cap {
 
   class option : public arg_with_value {
     friend class option_builder;
-    MAKE_FRIENDS
+    CAP_MAKE_FRIENDS
 
    public:
     // Builds an `option` with a specific option name, the name cannot be empty.
@@ -1096,7 +1126,7 @@ namespace cap {
 
   class positional : public arg_with_value {
     friend class positional_builder;
-    MAKE_FRIENDS
+    CAP_MAKE_FRIENDS
 
    public:
     // Builds a `positional` with a specific positional argument name, the name cannot be empty.
@@ -1104,6 +1134,10 @@ namespace cap {
 
    private:
     positional() = default;
+
+    // If set, a token starting with `-` is accepted as this positional's value (e.g. a negative number or a
+    // `-`-prefixed expression) instead of being parsed as an option, as long as it is not a known option.
+    bool allow_hyphen_values_ = false;
   };
 
   class positional_builder {
@@ -1221,116 +1255,147 @@ namespace cap {
     return positional_builder(std::move(name));
   }
 
+#undef CAP_MAKE_FRIENDS
+
   /********** args.hpp **********/
 
   /********** matches.hpp **********/
 
-#define CAP_DEFINE_CONVERT_SIGNED(num_type, type_min, type_max)                              \
-  void convert_value(const std::string &value, const arg_type &arg_type, num_type *result) { \
-    if (arg_type == arg_type::FLAG) {                                                        \
-      /* Flags hold no value; presence converts to 1. Use occurrences_of() for the count. */ \
-      *result = 1;                                                                           \
-      return;                                                                                \
-    }                                                                                        \
-                                                                                             \
-    std::string arg_string = get_arg() + "=" + value;                                        \
-    size_t chars_processed = 0;                                                              \
-    long long parsed = 0;                                                                    \
-    try {                                                                                    \
-      parsed = std::stoll(value, &chars_processed);                                          \
-    } catch (std::invalid_argument &) {                                                      \
-      throw argument_illegal_cast(arg_string, value, #num_type);                             \
-    } catch (std::out_of_range &) {                                                          \
-      throw argument_out_of_range(arg_string, value, #num_type);                             \
-    }                                                                                        \
-                                                                                             \
-    if (chars_processed != value.size()) {                                                   \
-      throw argument_illegal_cast(arg_string, value, #num_type);                             \
-    }                                                                                        \
-    if (parsed < (long long) (type_min) || parsed > (long long) (type_max)) {                \
-      throw argument_out_of_range(arg_string, value, #num_type);                             \
-    }                                                                                        \
-    *result = (num_type) parsed;                                                             \
+#define CAP_DEFINE_CONVERT_SIGNED(num_type, type_min, type_max)                                                        \
+  bool convert_value(const std::string &value, const arg_type &arg_type, num_type *result, convert_error *err) const { \
+    if (arg_type == arg_type::FLAG) {                                                                                  \
+      /* Flags hold no value; presence converts to 1. Use occurrences_of() for the count. */                           \
+      *result = 1;                                                                                                     \
+      return true;                                                                                                     \
+    }                                                                                                                  \
+                                                                                                                       \
+    const std::string arg_string = get_arg() + "=" + value;                                                            \
+    const char *begin = value.c_str();                                                                                 \
+    char *end = nullptr;                                                                                               \
+    errno = 0;                                                                                                         \
+    const long long parsed = std::strtoll(begin, &end, 10);                                                            \
+                                                                                                                       \
+    if (end == begin || static_cast<size_t>(end - begin) != value.size()) {                                            \
+      err->status = convert_status::illegal_cast;                                                                      \
+      err->arg = arg_string;                                                                                           \
+      err->value = value;                                                                                              \
+      err->type_name = #num_type;                                                                                      \
+      return false;                                                                                                    \
+    }                                                                                                                  \
+    if (errno == ERANGE || parsed < static_cast<long long>(type_min) || parsed > static_cast<long long>(type_max)) {   \
+      err->status = convert_status::out_of_range;                                                                      \
+      err->arg = arg_string;                                                                                           \
+      err->value = value;                                                                                              \
+      err->type_name = #num_type;                                                                                      \
+      return false;                                                                                                    \
+    }                                                                                                                  \
+    *result = static_cast<num_type>(parsed);                                                                           \
+    return true;                                                                                                       \
   }
 
-#define CAP_DEFINE_CONVERT_UNSIGNED(num_type, func, type_max)                                 \
-  void convert_value(const std::string &value, const arg_type &arg_type, num_type *result) {  \
-    if (arg_type == arg_type::FLAG) {                                                         \
-      /* Flags hold no value; presence converts to 1. Use occurrences_of() for the count. */  \
-      *result = 1;                                                                            \
-      return;                                                                                 \
-    }                                                                                         \
-                                                                                              \
-    std::string arg_string = get_arg() + "=" + value;                                         \
-    /* stoul/stoull silently wrap a leading '-' (e.g. "-1" -> max); reject negatives here. */ \
-    size_t sign_pos = value.find_first_not_of(" \t\n\r\f\v");                                 \
-    if (sign_pos != std::string::npos && value[sign_pos] == '-') {                            \
-      throw argument_out_of_range(arg_string, value, #num_type);                              \
-    }                                                                                         \
-                                                                                              \
-    size_t chars_processed = 0;                                                               \
-    unsigned long long parsed = 0;                                                            \
-    try {                                                                                     \
-      parsed = func(value, &chars_processed);                                                 \
-    } catch (std::invalid_argument &) {                                                       \
-      throw argument_illegal_cast(arg_string, value, #num_type);                              \
-    } catch (std::out_of_range &) {                                                           \
-      throw argument_out_of_range(arg_string, value, #num_type);                              \
-    }                                                                                         \
-                                                                                              \
-    if (chars_processed != value.size()) {                                                    \
-      throw argument_illegal_cast(arg_string, value, #num_type);                              \
-    }                                                                                         \
-    if (parsed > (unsigned long long) (type_max)) {                                           \
-      throw argument_out_of_range(arg_string, value, #num_type);                              \
-    }                                                                                         \
-    *result = (num_type) parsed;                                                              \
+#define CAP_DEFINE_CONVERT_UNSIGNED(num_type, type_max)                                                                \
+  bool convert_value(const std::string &value, const arg_type &arg_type, num_type *result, convert_error *err) const { \
+    if (arg_type == arg_type::FLAG) {                                                                                  \
+      /* Flags hold no value; presence converts to 1. Use occurrences_of() for the count. */                           \
+      *result = 1;                                                                                                     \
+      return true;                                                                                                     \
+    }                                                                                                                  \
+                                                                                                                       \
+    const std::string arg_string = get_arg() + "=" + value;                                                            \
+    const char *begin = value.c_str();                                                                                 \
+    char *end = nullptr;                                                                                               \
+    errno = 0;                                                                                                         \
+    const unsigned long long parsed = std::strtoull(begin, &end, 10);                                                  \
+                                                                                                                       \
+    if (end == begin || static_cast<size_t>(end - begin) != value.size()) {                                            \
+      err->status = convert_status::illegal_cast;                                                                      \
+      err->arg = arg_string;                                                                                           \
+      err->value = value;                                                                                              \
+      err->type_name = #num_type;                                                                                      \
+      return false;                                                                                                    \
+    }                                                                                                                  \
+    /* strtoull silently wraps a leading '-' (e.g. "-1" -> max); reject negatives as out of range. */                  \
+    size_t sign_pos = value.find_first_not_of(" \t\n\r\f\v");                                                          \
+    if (sign_pos != std::string::npos && value[sign_pos] == '-') {                                                     \
+      err->status = convert_status::out_of_range;                                                                      \
+      err->arg = arg_string;                                                                                           \
+      err->value = value;                                                                                              \
+      err->type_name = #num_type;                                                                                      \
+      return false;                                                                                                    \
+    }                                                                                                                  \
+    if (errno == ERANGE || parsed > static_cast<unsigned long long>(type_max)) {                                       \
+      err->status = convert_status::out_of_range;                                                                      \
+      err->arg = arg_string;                                                                                           \
+      err->value = value;                                                                                              \
+      err->type_name = #num_type;                                                                                      \
+      return false;                                                                                                    \
+    }                                                                                                                  \
+    *result = static_cast<num_type>(parsed);                                                                           \
+    return true;                                                                                                       \
   }
 
-#define CAP_DEFINE_CONVERT_FLOAT_POINT(num_type, func)                                       \
-  void convert_value(const std::string &value, const arg_type &arg_type, num_type *result) { \
-    if (arg_type == arg_type::FLAG) {                                                        \
-      /* Flags hold no value; presence converts to 1. Use occurrences_of() for the count. */ \
-      *result = 1;                                                                           \
-      return;                                                                                \
-    }                                                                                        \
-                                                                                             \
-    size_t chars_processed = 0;                                                              \
-    std::string arg_string = get_arg() + "=" + value;                                        \
-    try {                                                                                    \
-      *result = func(value, &chars_processed);                                               \
-    } catch (std::invalid_argument &) {                                                      \
-      throw argument_illegal_cast(arg_string, value, #num_type);                             \
-    } catch (std::out_of_range &) {                                                          \
-      throw argument_out_of_range(arg_string, value, #num_type);                             \
-    } catch (std::exception &) {                                                             \
-      throw;                                                                                 \
-    }                                                                                        \
-                                                                                             \
-    if (chars_processed != value.size()) {                                                   \
-      throw argument_illegal_cast(arg_string, value, #num_type);                             \
-    }                                                                                        \
+#define CAP_DEFINE_CONVERT_FLOAT_POINT(num_type, func)                                                                 \
+  bool convert_value(const std::string &value, const arg_type &arg_type, num_type *result, convert_error *err) const { \
+    if (arg_type == arg_type::FLAG) {                                                                                  \
+      /* Flags hold no value; presence converts to 1. Use occurrences_of() for the count. */                           \
+      *result = 1;                                                                                                     \
+      return true;                                                                                                     \
+    }                                                                                                                  \
+                                                                                                                       \
+    const std::string arg_string = get_arg() + "=" + value;                                                            \
+    const char *begin = value.c_str();                                                                                 \
+    char *end = nullptr;                                                                                               \
+    errno = 0;                                                                                                         \
+    const num_type parsed = func(begin, &end);                                                                         \
+                                                                                                                       \
+    if (end == begin || static_cast<size_t>(end - begin) != value.size()) {                                            \
+      err->status = convert_status::illegal_cast;                                                                      \
+      err->arg = arg_string;                                                                                           \
+      err->value = value;                                                                                              \
+      err->type_name = #num_type;                                                                                      \
+      return false;                                                                                                    \
+    }                                                                                                                  \
+    if (errno == ERANGE) {                                                                                             \
+      err->status = convert_status::out_of_range;                                                                      \
+      err->arg = arg_string;                                                                                           \
+      err->value = value;                                                                                              \
+      err->type_name = #num_type;                                                                                      \
+      return false;                                                                                                    \
+    }                                                                                                                  \
+    *result = parsed;                                                                                                  \
+    return true;                                                                                                       \
   }
 
-#define CAP_DEFINE_CONVERT(num_type)                  \
-  void convert(num_type *result) {                    \
-    if (arg_type_ == arg_type::FLAG) {                \
-      *result = 1;                                    \
-      return;                                         \
-    }                                                 \
-    convert_value(values_.back(), arg_type_, result); \
-  }                                                   \
-                                                      \
-  void convert(std::vector<num_type> *list) {         \
-    check_multiple_or_throw();                        \
-                                                      \
-    list->clear();                                    \
-    list->reserve((size_t) occurs_);                  \
-    for (auto const &value : values_) {               \
-      num_type v;                                     \
-      convert_value(value, arg_type_, &v);            \
-      list->push_back(v);                             \
-    }                                                 \
+#define CAP_DEFINE_CONVERT(num_type)                                                \
+  bool convert(num_type *result, convert_error *err) const {                        \
+    if (arg_type_ == arg_type::FLAG) {                                              \
+      *result = 1;                                                                  \
+      return true;                                                                  \
+    }                                                                               \
+    return convert_value(values_.back(), arg_type_, result, err);                   \
+  }                                                                                 \
+                                                                                    \
+  bool convert(std::vector<num_type> *list, convert_error *err) const {             \
+    if (!check_multiple(err)) {                                                     \
+      return false;                                                                 \
+    }                                                                               \
+                                                                                    \
+    list->clear();                                                                  \
+    list->reserve(arg_type_ == arg_type::FLAG ? (size_t) occurs_ : values_.size()); \
+    if (arg_type_ == arg_type::FLAG) {                                              \
+      for (uint64_t i = 0; i < occurs_; ++i) {                                      \
+        list->push_back(static_cast<num_type>(1));                                  \
+      }                                                                             \
+      return true;                                                                  \
+    }                                                                               \
+    for (auto const &value : values_) {                                             \
+      num_type v;                                                                   \
+      if (!convert_value(value, arg_type_, &v, err)) {                              \
+        return false;                                                               \
+      }                                                                             \
+      list->push_back(v);                                                           \
+    }                                                                               \
+    return true;                                                                    \
   }
 
   class app;
@@ -1343,18 +1408,14 @@ namespace cap {
     friend class arg_matches;
 
    public:
-    // Converts the string-typed value into another type, raises an exception if the conversion cannot be performed.
+    // Converts the string-typed value into another type, raises an exception (or exits under
+    // CAP_NO_EXCEPTIONS) if the conversion cannot be performed.
     template<typename Rt>
-    Rt as() {
-      Rt t;
-      try {
-        convert(&t);
-      } catch (argument_illegal_cast &e) {
-        panic(e);
-      } catch (argument_out_of_range &e) {
-        panic(e);
-      } catch (std::exception &e) {
-        panic(e);
+    Rt as() const {
+      Rt t{};
+      convert_error err;
+      if (!convert(&t, &err)) {
+        panic_for_error(err);
       }
       return t;
     }
@@ -1363,11 +1424,10 @@ namespace cap {
     // performed. If `is_ok` is not `NULL`, it will be set to `true/false` on success/failure. Any failure yields
     // the fallback, including API misuse such as requesting a vector from a non-multiple() argument.
     template<typename Rt>
-    Rt as_or(Rt fallback, bool *is_ok = nullptr) {
-      Rt t;
-      try {
-        convert(&t);
-      } catch (std::exception &) {
+    Rt as_or(Rt fallback, bool *is_ok = nullptr) const {
+      Rt t{};
+      convert_error err;
+      if (!convert(&t, &err)) {
         if (is_ok != nullptr) {
           *is_ok = false;
         }
@@ -1418,50 +1478,142 @@ namespace cap {
     }
 
    private:
-    CAP_DEFINE_CONVERT_SIGNED(char, INT8_MIN, INT8_MAX);
+    enum class convert_status {
+      ok,
+      illegal_cast,
+      out_of_range,
+      not_multiple,
+    };
 
-    CAP_DEFINE_CONVERT_SIGNED(short, INT16_MIN, INT16_MAX);
+    struct convert_error {
+      convert_status status = convert_status::ok;
+      std::string arg;
+      std::string value;
+      std::string type_name;
+    };
 
-    CAP_DEFINE_CONVERT_SIGNED(int, INT32_MIN, INT32_MAX);
+    [[noreturn]] static void panic_for_error(const convert_error &err) {
+      if (err.status == convert_status::out_of_range) {
+        panic(argument_out_of_range(err.arg, err.value, err.type_name));
+      }
+      if (err.status == convert_status::not_multiple) {
+        panic(argument_cannot_access_multiple_values(err.arg));
+      }
+      panic(argument_illegal_cast(err.arg, err.value, err.type_name));
+    }
+
+    bool convert_value(const std::string &value, const arg_type &arg_type, bool *result, convert_error *err) const {
+      if (arg_type == arg_type::FLAG) {
+        *result = true;
+        return true;
+      }
+      std::string lower;
+      lower.reserve(value.size());
+      for (char c : value) {
+        lower.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+      }
+      if (lower == "true" || lower == "1") {
+        *result = true;
+        return true;
+      }
+      if (lower == "false" || lower == "0") {
+        *result = false;
+        return true;
+      }
+      err->status = convert_status::illegal_cast;
+      err->arg = get_arg() + "=" + value;
+      err->value = value;
+      err->type_name = "bool";
+      return false;
+    }
+
+#if CHAR_MIN < 0
+    CAP_DEFINE_CONVERT_SIGNED(char, CHAR_MIN, CHAR_MAX);
+#else
+    CAP_DEFINE_CONVERT_UNSIGNED(char, CHAR_MAX);
+#endif
+
+    CAP_DEFINE_CONVERT_SIGNED(signed char, SCHAR_MIN, SCHAR_MAX);
+
+    CAP_DEFINE_CONVERT_SIGNED(short, SHRT_MIN, SHRT_MAX);
+
+    CAP_DEFINE_CONVERT_SIGNED(int, INT_MIN, INT_MAX);
 
     CAP_DEFINE_CONVERT_SIGNED(long, LONG_MIN, LONG_MAX);
 
     CAP_DEFINE_CONVERT_SIGNED(long long, LLONG_MIN, LLONG_MAX);
 
-    CAP_DEFINE_CONVERT_UNSIGNED(unsigned char, stoul, UINT8_MAX);
+    CAP_DEFINE_CONVERT_UNSIGNED(unsigned char, UCHAR_MAX);
 
-    CAP_DEFINE_CONVERT_UNSIGNED(unsigned short, stoul, UINT16_MAX);
+    CAP_DEFINE_CONVERT_UNSIGNED(unsigned short, USHRT_MAX);
 
-    CAP_DEFINE_CONVERT_UNSIGNED(unsigned int, stoul, UINT32_MAX);
+    CAP_DEFINE_CONVERT_UNSIGNED(unsigned int, UINT_MAX);
 
-    CAP_DEFINE_CONVERT_UNSIGNED(unsigned long, stoul, ULONG_MAX);
+    CAP_DEFINE_CONVERT_UNSIGNED(unsigned long, ULONG_MAX);
 
-    CAP_DEFINE_CONVERT_UNSIGNED(unsigned long long, stoull, ULLONG_MAX);
+    CAP_DEFINE_CONVERT_UNSIGNED(unsigned long long, ULLONG_MAX);
 
-    CAP_DEFINE_CONVERT_FLOAT_POINT(float, stof);
+    CAP_DEFINE_CONVERT_FLOAT_POINT(float, std::strtof);
 
-    CAP_DEFINE_CONVERT_FLOAT_POINT(double, stod);
+    CAP_DEFINE_CONVERT_FLOAT_POINT(double, std::strtod);
 
-    CAP_DEFINE_CONVERT_FLOAT_POINT(long double, stold);
+    CAP_DEFINE_CONVERT_FLOAT_POINT(long double, std::strtold);
 
-    void convert(std::string *result) {
+    bool convert(std::string *result, convert_error *err) const {
+      (void) err;
       if (arg_type_ == arg_type::FLAG) {
         *result = "true";
-        return;
+        return true;
       }
       *result = values_.back();
+      return true;
     }
 
-    void convert(std::vector<std::string> *list) {
-      check_multiple_or_throw();
+    bool convert(std::vector<std::string> *list, convert_error *err) const {
+      if (!check_multiple(err)) {
+        return false;
+      }
       if (arg_type_ == arg_type::FLAG) {
         *list = std::vector<std::string>((size_t) occurs_, "true");
       } else {
         *list = values_;
       }
+      return true;
+    }
+
+    bool convert(bool *result, convert_error *err) const {
+      if (arg_type_ == arg_type::FLAG) {
+        *result = true;
+        return true;
+      }
+      return convert_value(values_.back(), arg_type_, result, err);
+    }
+
+    bool convert(std::vector<bool> *list, convert_error *err) const {
+      if (!check_multiple(err)) {
+        return false;
+      }
+      list->clear();
+      list->reserve(arg_type_ == arg_type::FLAG ? (size_t) occurs_ : values_.size());
+      if (arg_type_ == arg_type::FLAG) {
+        for (uint64_t i = 0; i < occurs_; ++i) {
+          list->push_back(true);
+        }
+        return true;
+      }
+      for (const auto &value : values_) {
+        bool v = false;
+        if (!convert_value(value, arg_type_, &v, err)) {
+          return false;
+        }
+        list->push_back(v);
+      }
+      return true;
     }
 
     CAP_DEFINE_CONVERT(char);
+
+    CAP_DEFINE_CONVERT(signed char);
 
     CAP_DEFINE_CONVERT(short);
 
@@ -1487,10 +1639,13 @@ namespace cap {
 
     CAP_DEFINE_CONVERT(unsigned long long);
 
-    void check_multiple_or_throw() {
+    bool check_multiple(convert_error *err) const {
       if (!allow_multiple_) {
-        throw argument_cannot_access_multiple_values(name_);
+        err->status = convert_status::not_multiple;
+        err->arg = name_;
+        return false;
       }
+      return true;
     }
 
     std::string get_arg() const {
@@ -1611,11 +1766,9 @@ namespace cap {
       if (it == args_.end()) {
         return {};
       }
-#ifdef CAP_ENABLE_DEBUG
       if (!it->second.allow_multiple_) {
         panic(argument_cannot_access_multiple_values(arg_name));
       }
-#endif
       if (it->second.arg_type_ == arg_type::FLAG) {
         return {(size_t) it->second.occurs_, "true"};
       }
@@ -1631,11 +1784,16 @@ namespace cap {
       if (it == args_.end()) {
         return {};
       }
+#ifdef CAP_ENABLE_DEBUG
+      if (!it->second.can_be_reversed_) {
+        panic(argument_not_reversible(arg_name));
+      }
+#endif
       return it->second.values_reversed_;
     }
 
-    // Returns an `matched_arg` object which can be converted into other types afterwards.
-    matched_arg operator[](const std::string &arg_name) const {
+    // Returns a reference to the `matched_arg` object which can be converted into other types afterwards.
+    const matched_arg &operator[](const std::string &arg_name) const {
       check_arg_name(arg_name);
       auto it = args_.find(arg_name);
       if (it == args_.end()) {
@@ -1675,8 +1833,7 @@ namespace cap {
     // This check is meant to prevent accessing an undefined argument, make it easier to notice when typing a wrong
     // argument name.
     void check_arg_name(const std::string &arg_name) const {
-      auto it = arg_names_->find(arg_name);
-      if (it == arg_names_->end()) {
+      if (arg_names_ == nullptr || arg_names_->find(arg_name) == arg_names_->end()) {
         panic(access_undefined_argument(arg_name));
       }
     }
@@ -1695,6 +1852,11 @@ namespace cap {
     std::vector<std::string> sequence_;
   };
 
+#undef CAP_DEFINE_CONVERT_SIGNED
+#undef CAP_DEFINE_CONVERT_UNSIGNED
+#undef CAP_DEFINE_CONVERT_FLOAT_POINT
+#undef CAP_DEFINE_CONVERT
+
   /********** matches.hpp **********/
 
   /********** parser.hpp **********/
@@ -1709,6 +1871,7 @@ namespace cap {
     size_t max_flag_align = 0;
 
     bool show_options = false;
+    bool show_optional_options = false;
     size_t max_option_align = 0;
     std::vector<std::string> required_options;
 
@@ -2090,10 +2253,10 @@ namespace cap {
           update_present_rules(*flag);
           if (capture_help_flag_ && arg_short == 'h') {
             // Stop parsing and return.
-            return CODE_FOR_HELP;
+            return detail::kCodeForHelp;
           } else if (capture_version_flag_ && arg_short == 'V') {
             // Stop parsing and return.
-            return CODE_FOR_VERSION;
+            return detail::kCodeForVersion;
           }
         }
       }
@@ -2220,9 +2383,9 @@ namespace cap {
         matched_args_.sequence_.push_back(arg_name);
         update_present_rules(*flag);
         if (capture_help_flag_ && arg_long == "help") {
-          return CODE_FOR_HELP;
+          return detail::kCodeForHelp;
         } else if (capture_version_flag_ && arg_long == "version") {
-          return CODE_FOR_VERSION;
+          return detail::kCodeForVersion;
         } else {
           return 0;
         }
@@ -2277,20 +2440,7 @@ namespace cap {
     }
 
     void append_default_options() {
-      for (const auto &opt : options_) {
-        if (opt.has_default_ && !matched_args_.is_present(opt.name_)) {
-          matched_arg matched = matched_arg();
-          matched.name_ = opt.name_;
-          matched.occurs_ = 0;
-          matched.arg_type_ = arg_type::OPTION;
-          matched.long_ = opt.long_;
-          matched.short_ = opt.short_;
-          matched.values_.push_back(opt.default_value_);
-          matched.values_reversed_.push_back(false);
-
-          matched_args_.args_.insert({opt.name_, matched});
-        }
-      }
+      append_default_options_into(&matched_args_);
     }
 
     // Carry this (app) parser's matched args into `dst` on the subcommand path. Globals are handled
@@ -2315,7 +2465,7 @@ namespace cap {
       dst->sequence_.insert(dst->sequence_.begin(), prefix.begin(), prefix.end());
     }
 
-    // Fold this (app) parser's defaulted options into `dst` for any option still absent.
+    // Fold this parser's defaulted options into `dst` for any option still absent.
     void append_default_options_into(arg_matches *dst) const {
       for (const auto &opt : options_) {
         if (opt.has_default_ && dst->args_.find(opt.name_) == dst->args_.end()) {
@@ -2323,8 +2473,9 @@ namespace cap {
           matched.name_ = opt.name_;
           matched.occurs_ = 0;
           matched.arg_type_ = arg_type::OPTION;
-          matched.long_ = opt.long_;
-          matched.short_ = opt.short_;
+          matched.value_name_ = opt.value_name_;
+          matched.allow_multiple_ = opt.allow_multiple_;
+          matched.can_be_reversed_ = opt.can_be_reversed_;
           matched.values_.push_back(opt.default_value_);
           matched.values_reversed_.push_back(false);
           dst->args_.insert({opt.name_, matched});
@@ -2332,7 +2483,7 @@ namespace cap {
       }
     }
 
-    arg_matches parse(const std::shared_ptr<std::unordered_set<std::string>> &all_args) {
+    arg_matches parse(const std::shared_ptr<std::unordered_set<std::string>> &all_args, bool defer_rules = false) {
       size_t num_of_args = args_->size();
       matched_args_ = arg_matches();
       pending_subcommand_.clear();
@@ -2356,9 +2507,6 @@ namespace cap {
       bool options_ended = false;
       while (idx_ < num_of_args) {
         std::string arg = args_->at(idx_++);
-        if (arg.empty()) {
-          continue;
-        }
 
         // Once `--` is seen, all remaining tokens are positional arguments.
         if (options_ended) {
@@ -2388,7 +2536,7 @@ namespace cap {
         }
 
         // This is a flag or option argument.
-        if (arg[0] == '-') {
+        if (!arg.empty() && arg[0] == '-') {
           size_t arg_length = arg.size();
 
           // An allow_hyphen_values positional that is currently expected claims this `-` token as its
@@ -2417,7 +2565,7 @@ namespace cap {
               panic(positional_cannot_be_reversed(arg));
             }
             pending_subcommand_ = arg;
-            ret_code = CODE_FOR_SUBCOMMAND;
+            ret_code = detail::kCodeForSubcommand;
             break;
           }
           // Too many positional argument provided.
@@ -2433,7 +2581,8 @@ namespace cap {
         }
       }
 
-      if (ret_code == CODE_FOR_HELP || ret_code == CODE_FOR_VERSION || ret_code == CODE_FOR_SUBCOMMAND) {
+      if (defer_rules || ret_code == detail::kCodeForHelp || ret_code == detail::kCodeForVersion
+          || ret_code == detail::kCodeForSubcommand) {
         return matched_args_;
       }
       check_present_rules();
@@ -2510,17 +2659,9 @@ namespace cap {
       for (const auto &flag : flags_) {
         if (!flag.is_hidden_) {
           statistics_.show_flags = true;
-
-          size_t flag_align = 4 /* for 4 spaces indent */;
-          if (flag.short_ != 0) {
-            flag_align += 2 /* for -<flag-short> */;
-          }
-          if (!flag.long_.empty()) {
-            flag_align +=
-                2 /* for `, ` */ + 2 /* for `--` */ + flag.long_.size() + 4 /* indent between argument and help */;
-          }
           // |FLAGS:
           // |    -a, --all    some help text about this flag
+          size_t flag_align = aligned_short_and_long(flag).size() + 4 /* indent between argument and help */;
           statistics_.max_flag_align = (std::max) (statistics_.max_flag_align, flag_align);
         }
       }
@@ -2545,17 +2686,13 @@ namespace cap {
 
         if (!option.is_hidden_) {
           statistics_.show_options = true;
-
-          size_t option_align = 4 /* for 4 spaces indent */;
-          if (option.short_ != 0) {
-            option_align += 2 /* for -<option-short> */;
+          if (!option.required_) {
+            statistics_.show_optional_options = true;
           }
-          if (!option.long_.empty()) {
-            option_align += 2 /* for `, ` */ + 2 /* for `--` */ + option.long_.size();
-          }
-          option_align += 3 /* for ` <>` */ + value_name.size() + 4 /* indent between argument and help */;
           // |OPTIONS:
           // |    -a, --all <value_name>    some help text about this option
+          size_t option_align = aligned_short_and_long(option).size() + 3 /* for ` <>` */ + value_name.size()
+              + 4 /* indent between argument and help */;
           statistics_.max_option_align = (std::max) (statistics_.max_option_align, option_align);
         }
       }
@@ -2599,9 +2736,9 @@ namespace cap {
 
       std::string arg;
       if (use_color) {
-        arg = DECORATE(arg_no_color, REGULAR_ARGUMENT_COLOR);
+        arg = detail::decorate(arg_no_color, detail::kRegularArgumentColor);
         if (flag.allow_multiple_) {
-          arg = DECORATE(arg, MULTIPLE_ARGUMENT_COLOR);
+          arg = detail::decorate(arg, detail::kMultipleArgumentColor);
         }
       } else {
         arg = std::move(arg_no_color);
@@ -2659,12 +2796,12 @@ namespace cap {
       std::string arg;
       if (use_color) {
         if (option.required_) {
-          arg = DECORATE(arg_no_color, REQUIRED_ARGUMENT_COLOR);
+          arg = detail::decorate(arg_no_color, detail::kRequiredArgumentColor);
         } else {
-          arg = DECORATE(arg_no_color, REGULAR_ARGUMENT_COLOR);
+          arg = detail::decorate(arg_no_color, detail::kRegularArgumentColor);
         }
         if (option.allow_multiple_) {
-          arg = DECORATE(arg, MULTIPLE_ARGUMENT_COLOR);
+          arg = detail::decorate(arg, detail::kMultipleArgumentColor);
         }
       } else {
         arg = std::move(arg_no_color);
@@ -2692,12 +2829,12 @@ namespace cap {
       std::string arg;
       if (use_color) {
         if (positional.required_) {
-          arg = DECORATE(arg_no_color, REQUIRED_ARGUMENT_COLOR);
+          arg = detail::decorate(arg_no_color, detail::kRequiredArgumentColor);
         } else {
-          arg = DECORATE(arg_no_color, REGULAR_ARGUMENT_COLOR);
+          arg = detail::decorate(arg_no_color, detail::kRegularArgumentColor);
         }
         if (positional.allow_multiple_) {
-          arg = DECORATE(arg, MULTIPLE_ARGUMENT_COLOR);
+          arg = detail::decorate(arg, detail::kMultipleArgumentColor);
         }
       } else {
         arg = std::move(arg_no_color);
@@ -2721,7 +2858,7 @@ namespace cap {
       // Create help text for flag arguments.
       if (!flags_.empty() && statistics_.show_flags) {
         if (use_color) {
-          help_text += DECORATE(std::string("\n\nFLAGS:"), HELP_TYPE_COLOR);
+          help_text += detail::decorate("\n\nFLAGS:", detail::kHelpTypeColor);
         } else {
           help_text += "\n\nFLAGS:";
         }
@@ -2762,7 +2899,7 @@ namespace cap {
       // Create help text for option arguments.
       if (!options_.empty() && statistics_.show_options) {
         if (use_color) {
-          help_text += DECORATE(std::string("\n\nOPTIONS:"), HELP_TYPE_COLOR);
+          help_text += detail::decorate("\n\nOPTIONS:", detail::kHelpTypeColor);
         } else {
           help_text += "\n\nOPTIONS:";
         }
@@ -2802,7 +2939,7 @@ namespace cap {
       // Create help text for positional arguments.
       if (!positionals_.empty()) {
         if (use_color) {
-          help_text += DECORATE(std::string("\n\nARGS:"), HELP_TYPE_COLOR);
+          help_text += detail::decorate("\n\nARGS:", detail::kHelpTypeColor);
         } else {
           help_text += "\n\nARGS:";
         }
@@ -2914,8 +3051,9 @@ namespace cap {
 
     // True if `arg` (a token starting with `-`) names a flag/option this parser knows about. Used to let
     // an allow_hyphen_values positional claim only UNKNOWN `-` tokens, so real options and typo detection
-    // keep working. For a long token the `=value` suffix is ignored; for a short cluster only the first
-    // short character is checked.
+    // keep working. For a long token the `=value` suffix is ignored; for a short token every flag char
+    // must be known (stopping with true as soon as a known short option is hit, since the remainder is
+    // that option's attached value).
     bool is_known_option_token(const std::string &arg) const {
       if (arg.size() < 2 || arg[0] != '-') {
         return false;
@@ -2928,7 +3066,18 @@ namespace cap {
         }
         return existing_arg_longs_.find(lng) != existing_arg_longs_.end();
       }
-      return existing_arg_shorts_.find(arg[1]) != existing_arg_shorts_.end();
+      for (size_t i = 1; i < arg.size(); ++i) {
+        const auto it = existing_arg_shorts_.find(arg[i]);
+        if (it == existing_arg_shorts_.end()) {
+          return false;
+        }
+        for (const auto &opt : options_) {
+          if (opt.name_ == it->second) {
+            return true;
+          }
+        }
+      }
+      return true;
     }
 
 #ifdef CAP_ENABLE_DEBUG
@@ -2962,7 +3111,7 @@ namespace cap {
 
     static bool contains_special_characters(const std::string &str) {
       return !std::all_of(str.begin(), str.end(), [](char c) {
-        return isalnum(c) || c == '-' || c == '_' || c == '.';
+        return std::isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_' || c == '.';
       });
     }
 
@@ -2973,7 +3122,7 @@ namespace cap {
     }
 
     static void check_short_or_panic(const std::string &name, char sht) {
-      if (!isalnum(sht)) {
+      if (!std::isalnum(static_cast<unsigned char>(sht))) {
         panic(argument_short_invalid(name, sht));
       }
     }
@@ -3022,6 +3171,12 @@ namespace cap {
       }
       if (arg.required_ && arg.has_default_) {
         panic(required_argument_cannot_have_default_value(arg.name_));
+      }
+      if (arg.has_default_ && !arg.possible_values_.empty()) {
+        std::string default_copy = arg.default_value_;
+        if (!is_one_of(&default_copy, arg.possible_values_, arg.case_insensitive_)) {
+          panic(default_value_not_in_possible_values(arg.name_, arg.default_value_, join(arg.possible_values_, ", ")));
+        }
       }
     }
 
@@ -3155,26 +3310,28 @@ namespace cap {
     void create_usage() {
       usage_ = app_name_ + " " + name_;
 
-      if (!sub_parser_.flags_.empty()) {
+      if (sub_parser_.statistics_.show_flags) {
         usage_ += " [FLAGS]";
       }
 
-      if (!sub_parser_.options_.empty()) {
-        size_t count = 0;
+      if (sub_parser_.statistics_.show_options) {
         for (const auto &opt : sub_parser_.statistics_.required_options) {
           usage_ += " " + opt;
-          count++;
         }
-        if (count < sub_parser_.options_.size()) {
+        if (sub_parser_.statistics_.show_optional_options) {
           usage_ += " [OPTIONS]";
         }
       }
 
       for (const auto &pos : sub_parser_.positionals_) {
+        std::string value_name = pos.value_name_;
+        if (pos.allow_multiple_) {
+          value_name += " ...";
+        }
         if (pos.required_) {
-          usage_ += " " + pos.value_name_;
+          usage_ += " " + value_name;
         } else {
-          usage_ += " [" + pos.value_name_ + "]";
+          usage_ += " [" + value_name + "]";
         }
       }
     }
@@ -3185,7 +3342,7 @@ namespace cap {
       // Use app name + subcommand name as program name.
       std::string program_name = app_name_ + "-" + name_;
       if (colored_help_) {
-        short_help_ += DECORATE(program_name, PROGRAM_NAME_COLOR);
+        short_help_ += detail::decorate(program_name, detail::kProgramNameColor);
       } else {
         short_help_ += program_name;
       }
@@ -3195,7 +3352,7 @@ namespace cap {
       if (!description_.empty()) {
         short_help_ += "\n" + wrap_text(description_, 0, sub_parser_.term_width_);
         // If short description was not set, use long description instead.
-      } else {
+      } else if (!long_description_.empty()) {
         short_help_ += "\n" + wrap_text(long_description_, 0, sub_parser_.term_width_);
       }
 
@@ -3205,17 +3362,18 @@ namespace cap {
       }
       // Show subcommand usage.
       if (colored_help_) {
-        short_help_ +=
-            DECORATE(std::string("\n\nUSAGE:\n    "), HELP_TYPE_COLOR) + wrap_text(usage_, 4, sub_parser_.term_width_);
+        short_help_ += detail::decorate("\n\nUSAGE:\n    ", detail::kHelpTypeColor)
+            + wrap_text(usage_, 4, sub_parser_.term_width_);
       } else {
         short_help_ += "\n\nUSAGE:\n    " + wrap_text(usage_, 4, sub_parser_.term_width_);
       }
 
       if (!aliases_.empty()) {
+        std::string alias_text = wrap_text(join(aliases_, ", "), 4, sub_parser_.term_width_);
         if (colored_help_) {
-          short_help_ += DECORATE(std::string("\n\nALIASES:\n    "), HELP_TYPE_COLOR) + join(aliases_, ", ");
+          short_help_ += detail::decorate("\n\nALIASES:\n    ", detail::kHelpTypeColor) + alias_text;
         } else {
-          short_help_ += "\n\nALIASES:\n    " + join(aliases_, ", ");
+          short_help_ += "\n\nALIASES:\n    " + alias_text;
         }
       }
 
@@ -3224,7 +3382,7 @@ namespace cap {
       // Show subcommand examples
       if (!examples_.empty()) {
         if (colored_help_) {
-          short_help_ += DECORATE(std::string("\n\nEXAMPLES:\n    "), HELP_TYPE_COLOR)
+          short_help_ += detail::decorate("\n\nEXAMPLES:\n    ", detail::kHelpTypeColor)
               + wrap_text(examples_, 4, sub_parser_.term_width_);
         } else {
           short_help_ += "\n\nEXAMPLES:\n    " + wrap_text(examples_, 4, sub_parser_.term_width_);
@@ -3240,7 +3398,7 @@ namespace cap {
       // Use app name + subcommand name as program name.
       std::string program_name = app_name_ + "-" + name_;
       if (colored_help_) {
-        long_help_ += DECORATE(program_name, PROGRAM_NAME_COLOR);
+        long_help_ += detail::decorate(program_name, detail::kProgramNameColor);
       } else {
         long_help_ += program_name;
       }
@@ -3248,8 +3406,8 @@ namespace cap {
       // Add subcommand description, this text describes what this subcommand is for.
       if (!long_description_.empty()) {
         long_help_ += "\n" + wrap_text(long_description_, 0, sub_parser_.term_width_);
-        // If short description was not set, use long description instead.
-      } else {
+        // If long description was not set, use short description instead.
+      } else if (!description_.empty()) {
         long_help_ += "\n" + wrap_text(description_, 0, sub_parser_.term_width_);
       }
 
@@ -3258,17 +3416,18 @@ namespace cap {
       }
       // Show subcommand usage.
       if (colored_help_) {
-        long_help_ +=
-            DECORATE(std::string("\n\nUSAGE:\n    "), HELP_TYPE_COLOR) + wrap_text(usage_, 4, sub_parser_.term_width_);
+        long_help_ += detail::decorate("\n\nUSAGE:\n    ", detail::kHelpTypeColor)
+            + wrap_text(usage_, 4, sub_parser_.term_width_);
       } else {
         long_help_ += "\n\nUSAGE:\n    " + wrap_text(usage_, 4, sub_parser_.term_width_);
       }
 
       if (!aliases_.empty()) {
+        std::string alias_text = wrap_text(join(aliases_, ", "), 4, sub_parser_.term_width_);
         if (colored_help_) {
-          long_help_ += DECORATE(std::string("\n\nALIASES:\n    "), HELP_TYPE_COLOR) + join(aliases_, ", ");
+          long_help_ += detail::decorate("\n\nALIASES:\n    ", detail::kHelpTypeColor) + alias_text;
         } else {
-          long_help_ += "\n\nALIASES:\n    " + join(aliases_, ", ");
+          long_help_ += "\n\nALIASES:\n    " + alias_text;
         }
       }
 
@@ -3277,7 +3436,7 @@ namespace cap {
       // Show subcommand examples
       if (!examples_.empty()) {
         if (colored_help_) {
-          long_help_ += DECORATE(std::string("\n\nEXAMPLES:\n    "), HELP_TYPE_COLOR)
+          long_help_ += detail::decorate("\n\nEXAMPLES:\n    ", detail::kHelpTypeColor)
               + wrap_text(examples_, 4, sub_parser_.term_width_);
         } else {
           long_help_ += "\n\nEXAMPLES:\n    " + wrap_text(examples_, 4, sub_parser_.term_width_);
@@ -3287,15 +3446,15 @@ namespace cap {
       long_help_ += "\n";
     }
 
-    // Detects if subcommand help/helpshort or -h/--help is used.
+    // Detects if subcommand -h/--help is used.
     void check_for_help(const arg_matches &matches) {
       if (matches.is_present("help")) {
         if (matches["help"].is_long()) {
           print_long_help();
-          exit(0);
+          std::exit(0);
         } else {
           print_help();
-          exit(0);
+          std::exit(0);
         }
       }
     }
@@ -3509,12 +3668,13 @@ namespace cap {
       }
     }
 
-    // Returns the long help of a specific subcommand as string.
+    // Returns the short help of a specific subcommand as string.
     std::string subcommand_help(const std::string &sub_name) {
       auto it = find_subcommand(sub_name);
       if (it == subcommands_.end()) {
         panic(subcommand_not_defined(sub_name));
       }
+      pass_global_settings(it);
       return it->help();
     }
 
@@ -3524,6 +3684,7 @@ namespace cap {
       if (it == subcommands_.end()) {
         panic(subcommand_not_defined(sub_name));
       }
+      pass_global_settings(it);
       return it->long_help();
     }
 
@@ -3533,6 +3694,7 @@ namespace cap {
       if (it == subcommands_.end()) {
         panic(subcommand_not_defined(sub_name));
       }
+      pass_global_settings(it);
       it->print_help();
     }
 
@@ -3542,6 +3704,7 @@ namespace cap {
       if (it == subcommands_.end()) {
         panic(subcommand_not_defined(sub_name));
       }
+      pass_global_settings(it);
       it->print_long_help();
     }
 
@@ -3594,8 +3757,8 @@ namespace cap {
       }
       std::string line = "\n" + std::string(align, ' ');
       if (colored) {
-        line += DECORATE(std::string("aliases: "), REGULAR_ARGUMENT_COLOR)
-            + DECORATE(join(sub.aliases_, ", "), REGULAR_ARGUMENT_COLOR);
+        line += detail::decorate("aliases: ", detail::kRegularArgumentColor)
+            + detail::decorate(join(sub.aliases_, ", "), detail::kRegularArgumentColor);
       } else {
         line += "aliases: " + join(sub.aliases_, ", ");
       }
@@ -3716,10 +3879,10 @@ namespace cap {
       if (app_parser_.capture_version_flag_ && matches.is_present("version")) {
         if (matches["version"].is_long()) {
           print_long_version();
-          exit(0);
+          std::exit(0);
         } else {
           print_short_version();
-          exit(0);
+          std::exit(0);
         }
       }
     }
@@ -3728,16 +3891,16 @@ namespace cap {
       if (app_parser_.capture_help_flag_ && matches.is_present("help")) {
         if (matches["help"].is_long()) {
           print_long_help();
-          exit(0);
+          std::exit(0);
         } else {
           print_help();
-          exit(0);
+          std::exit(0);
         }
       }
     }
 
     void create_usage() {
-      usage_ = binary_name_;
+      usage_ = binary_name_.empty() ? name_ : binary_name_;
 
       if (!subcommands_.empty()) {
         if (subcommand_required_) {
@@ -3747,17 +3910,15 @@ namespace cap {
         }
       }
 
-      if (!app_parser_.flags_.empty()) {
+      if (app_parser_.statistics_.show_flags) {
         usage_ += " [FLAGS]";
       }
 
-      if (!app_parser_.options_.empty()) {
-        size_t count = 0;
+      if (app_parser_.statistics_.show_options) {
         for (const auto &opt : app_parser_.statistics_.required_options) {
           usage_ += " " + opt;
-          count++;
         }
-        if (count < app_parser_.options_.size()) {
+        if (app_parser_.statistics_.show_optional_options) {
           usage_ += " [OPTIONS]";
         }
       }
@@ -3784,9 +3945,9 @@ namespace cap {
       }
 
       std::string name_and_version;
-      // Use binary name as real program name.
+      // Use app name as program name.
       if (colored_help_) {
-        name_and_version += DECORATE(name_, PROGRAM_NAME_COLOR);
+        name_and_version += detail::decorate(name_, detail::kProgramNameColor);
       } else {
         name_and_version += name_;
       }
@@ -3818,8 +3979,8 @@ namespace cap {
       }
       // Show program usage.
       if (colored_help_) {
-        short_help_ +=
-            DECORATE(std::string("\n\nUSAGE:\n    "), HELP_TYPE_COLOR) + wrap_text(usage_, 4, app_parser_.term_width_);
+        short_help_ += detail::decorate("\n\nUSAGE:\n    ", detail::kHelpTypeColor)
+            + wrap_text(usage_, 4, app_parser_.term_width_);
       } else {
         short_help_ += "\n\nUSAGE:\n    " + wrap_text(usage_, 4, app_parser_.term_width_);
       }
@@ -3829,7 +3990,7 @@ namespace cap {
       // Show subcommands help
       if (!subcommands_.empty() && subcommands_not_all_hidden_) {
         if (colored_help_) {
-          short_help_ += DECORATE(std::string("\n\nSUBCOMMANDS:"), HELP_TYPE_COLOR);
+          short_help_ += detail::decorate("\n\nSUBCOMMANDS:", detail::kHelpTypeColor);
         } else {
           short_help_ += "\n\nSUBCOMMANDS:";
         }
@@ -3855,7 +4016,7 @@ namespace cap {
 
           short_help_ += "\n    ";
           if (colored_help_) {
-            short_help_ += DECORATE(sub.name_, REGULAR_ARGUMENT_COLOR);
+            short_help_ += detail::decorate(sub.name_, detail::kRegularArgumentColor);
           } else {
             short_help_ += sub.name_;
           }
@@ -3877,7 +4038,7 @@ namespace cap {
 
       if (!examples_.empty()) {
         if (colored_help_) {
-          short_help_ += DECORATE(std::string("\n\nEXAMPLES:\n    "), HELP_TYPE_COLOR)
+          short_help_ += detail::decorate("\n\nEXAMPLES:\n    ", detail::kHelpTypeColor)
               + wrap_text(examples_, 4, app_parser_.term_width_);
         } else {
           short_help_ += "\n\nEXAMPLES:\n    " + wrap_text(examples_, 4, app_parser_.term_width_);
@@ -3903,7 +4064,7 @@ namespace cap {
       std::string name_and_version;
       // Use app name as program name.
       if (colored_help_) {
-        name_and_version += DECORATE(name_, PROGRAM_NAME_COLOR);
+        name_and_version += detail::decorate(name_, detail::kProgramNameColor);
       } else {
         name_and_version += name_;
       }
@@ -3945,8 +4106,8 @@ namespace cap {
       }
       // Show program usage.
       if (colored_help_) {
-        long_help_ +=
-            DECORATE(std::string("\n\nUSAGE:\n    "), HELP_TYPE_COLOR) + wrap_text(usage_, 4, app_parser_.term_width_);
+        long_help_ += detail::decorate("\n\nUSAGE:\n    ", detail::kHelpTypeColor)
+            + wrap_text(usage_, 4, app_parser_.term_width_);
       } else {
         long_help_ += "\n\nUSAGE:\n    " + wrap_text(usage_, 4, app_parser_.term_width_);
       }
@@ -3956,7 +4117,7 @@ namespace cap {
       // Show subcommands help
       if (!subcommands_.empty() && subcommands_not_all_hidden_) {
         if (colored_help_) {
-          long_help_ += DECORATE(std::string("\n\nSUBCOMMANDS:"), HELP_TYPE_COLOR);
+          long_help_ += detail::decorate("\n\nSUBCOMMANDS:", detail::kHelpTypeColor);
         } else {
           long_help_ += "\n\nSUBCOMMANDS:";
         }
@@ -3983,7 +4144,7 @@ namespace cap {
           long_help_ += first_subcommand ? "\n    " : "\n\n    ";
           first_subcommand = false;
           if (colored_help_) {
-            long_help_ += DECORATE(sub.name_, REGULAR_ARGUMENT_COLOR);
+            long_help_ += detail::decorate(sub.name_, detail::kRegularArgumentColor);
           } else {
             long_help_ += sub.name_;
           }
@@ -4007,7 +4168,7 @@ namespace cap {
 
       if (!examples_.empty()) {
         if (colored_help_) {
-          long_help_ += DECORATE(std::string("\n\nEXAMPLES:\n    "), HELP_TYPE_COLOR)
+          long_help_ += detail::decorate("\n\nEXAMPLES:\n    ", detail::kHelpTypeColor)
               + wrap_text(examples_, 4, app_parser_.term_width_);
         } else {
           long_help_ += "\n\nEXAMPLES:\n    " + wrap_text(examples_, 4, app_parser_.term_width_);
@@ -4022,7 +4183,7 @@ namespace cap {
       long_help_ += "\n";
     }
 
-    // Detects if subcommand help/helpshort/version or -h/--help/-V/--version is used.
+    // Detects if -h/--help/-V/--version is used.
     inline void capture_help_and_version(const arg_matches &matches) {
       capture_version(matches);
       capture_help(matches);
@@ -4039,13 +4200,17 @@ namespace cap {
       // required-argument rules still fire as cap exceptions, instead of letting
       // at(0) below throw a non-cap std::out_of_range.
       if (num_of_args == 0) {
-        return app_parser_.parse(all_arg_names_);
+        arg_matches app_matches = app_parser_.parse(all_arg_names_);
+        if (subcommand_required_) {
+          panic(subcommand_required_but_not_provided());
+        }
+        return app_matches;
       }
 
       // The first argument is the path of this program.
       binary_path_ = app_parser_.args_->at(app_parser_.idx_++);
 #ifdef _WIN32
-      binary_name_ = filename(binary_path_, '\\');
+      binary_name_ = filename(binary_path_, "\\/");
 #else
       binary_name_ = filename(binary_path_, '/');
 #endif
@@ -4054,57 +4219,54 @@ namespace cap {
         name_ = binary_name_;
       }
 
-      if (num_of_args > 1) {
-        // Let the app parser consume leading tokens (including global args) until it either finishes or detects a
-        // subcommand token. The subcommand may therefore be preceded by global flags/options, e.g. `app -v sub`.
-        app_parser_.subcommand_names_ = &subcommand_names_;
-        arg_matches app_matches = app_parser_.parse(all_arg_names_);
+      // Let the app parser consume leading tokens (including global args) until it either finishes or detects a
+      // subcommand token. The subcommand may therefore be preceded by global flags/options, e.g. `app -v sub`.
+      app_parser_.subcommand_names_ = num_of_args > 1 ? &subcommand_names_ : nullptr;
+      arg_matches app_matches = app_parser_.parse(all_arg_names_);
 
-        // Help/version requested before any subcommand.
-        capture_help_and_version(app_matches);
+      // Help/version requested before any subcommand.
+      capture_help_and_version(app_matches);
 
-        if (!app_parser_.pending_subcommand_.empty()) {
-          auto it = find_subcommand(app_parser_.pending_subcommand_);
-          // Propagate global arguments from app to subcommand.
-          propagate_global_args(it);
-          pass_global_settings(it);
+      if (!app_parser_.pending_subcommand_.empty()) {
+        auto it = find_subcommand(app_parser_.pending_subcommand_);
+        // Propagate global arguments from app to subcommand.
+        propagate_global_args(it);
+        pass_global_settings(it);
 
-          // Hand off the remaining tokens to the subcommand parser; idx_ already points past the subcommand name.
-          it->sub_parser_.args_ = app_parser_.args_;
-          it->sub_parser_.idx_ = app_parser_.idx_;
+        // Hand off the remaining tokens to the subcommand parser; idx_ already points past the subcommand name.
+        it->sub_parser_.args_ = app_parser_.args_;
+        it->sub_parser_.idx_ = app_parser_.idx_;
 
-          arg_matches matches = it->sub_parser_.parse(all_arg_names_);
-          matches.subcommand_ = it->name_;
-
-          merge_global_args(app_matches, &matches);
-
-          // Reconcile app-level args across the subcommand boundary: carry non-global app args
-          // provided before the subcommand into the result, fold in app-level option defaults, then
-          // enforce the app parser's present-rules against the fully reconciled matches.
-          std::unordered_set<std::string> global_names;
-          for (const auto &g : global_args_) {
-            global_names.insert(g.name);
-          }
-          app_parser_.carry_app_args_into(&matches, global_names);
-          app_parser_.append_default_options_into(&matches);
-          app_parser_.reconcile_present_rules(matches);
-
-          if (it->sub_parser_.capture_help_flag_) {
-            it->check_for_help(matches);
-          }
-          return matches;
+        // Defer rule checks and default insertion until after help handling and global merge so
+        // `prog sub --help` succeeds even when the parent app has required options, and so
+        // cross-boundary conflicts/requirements see globals placed on either side of the subcommand.
+        arg_matches matches = it->sub_parser_.parse(all_arg_names_, true);
+        if (it->sub_parser_.capture_help_flag_) {
+          it->check_for_help(matches);
         }
+        matches.subcommand_ = it->name_;
 
-        if (subcommand_required_) {
-          panic(subcommand_required_but_not_provided());
+        merge_global_args(app_matches, &matches);
+
+        // Carry non-global app args provided before the subcommand into the result, evaluate both
+        // parsers' present-rules against the fully reconciled matches, then fold in defaults.
+        std::unordered_set<std::string> global_names;
+        for (const auto &g : global_args_) {
+          global_names.insert(g.name);
         }
-
-        return app_matches;
+        app_parser_.carry_app_args_into(&matches, global_names);
+        it->sub_parser_.reconcile_present_rules(matches);
+        app_parser_.reconcile_present_rules(matches);
+        it->sub_parser_.append_default_options_into(&matches);
+        app_parser_.append_default_options_into(&matches);
+        return matches;
       }
 
-      arg_matches matches = app_parser_.parse(all_arg_names_);
-      capture_help_and_version(matches);
-      return matches;
+      if (subcommand_required_) {
+        panic(subcommand_required_but_not_provided());
+      }
+
+      return app_matches;
     }
 
     // The author of this program
@@ -4194,25 +4356,27 @@ namespace cap {
       app_.name_ = name;
     }
 
-    // Converts the `app_builder` into `app` implicitly.
-    operator app &&() {
-      add_help_and_version();
-      for (const auto &sub : app_.subcommands_) {
-        app_.subcommand_names_.insert(sub.name_);
-        app_.subcommand_names_.insert(sub.aliases_.begin(), sub.aliases_.end());
+    // Converts the `app_builder` into `app` implicitly without consuming the builder,
+    // so a saved `app_builder` can be converted more than once.
+    operator app() const {
+      app out = app_;
+      add_help_and_version(&out);
+      for (const auto &sub : out.subcommands_) {
+        out.subcommand_names_.insert(sub.name_);
+        out.subcommand_names_.insert(sub.aliases_.begin(), sub.aliases_.end());
       }
 #ifdef CAP_ENABLE_DEBUG
-      app_.app_parser_.do_verify();
-      verify_subcommands();
-      app_.all_arg_names_ = std::make_shared<std::unordered_set<std::string>>();
-      app_.all_arg_names_->insert(app_.app_parser_.existing_arg_names_.begin(),
-                                  app_.app_parser_.existing_arg_names_.end());
-      for (const auto &sub : app_.subcommands_) {
-        app_.all_arg_names_->insert(sub.sub_parser_.existing_arg_names_.begin(),
-                                    sub.sub_parser_.existing_arg_names_.end());
+      out.app_parser_.do_verify();
+      verify_subcommands(&out);
+      out.all_arg_names_ = std::make_shared<std::unordered_set<std::string>>();
+      out.all_arg_names_->insert(out.app_parser_.existing_arg_names_.begin(),
+                                 out.app_parser_.existing_arg_names_.end());
+      for (const auto &sub : out.subcommands_) {
+        out.all_arg_names_->insert(sub.sub_parser_.existing_arg_names_.begin(),
+                                   sub.sub_parser_.existing_arg_names_.end());
       }
 #endif
-      return std::move(app_);
+      return out;
     }
 
     // Sets the author for this program.
@@ -4221,35 +4385,31 @@ namespace cap {
       return *this;
     }
 
-    // Sets the short description for this program, this description will get displayed when flag `-h` or subcommand
-    // `helpshort` is used.
+    // Sets the short description for this program, this description will get displayed when flag `-h` is used.
     inline app_builder &description(const std::string &desc) {
       app_.description_ = desc;
       return *this;
     }
 
-    // Sets the long description for this program, this description will get displayed when flag `--help` or subcommand
-    // `help` is used.
+    // Sets the long description for this program, this description will get displayed when flag `--help` is used.
     inline app_builder &long_description(const std::string &desc) {
       app_.long_description_ = desc;
       return *this;
     }
 
-    // Sets the copyright for this program, the copyright will get displayed when flag `--help` or subcommand `help` is
-    // used.
+    // Sets the copyright for this program, the copyright will get displayed when flag `--help` is used.
     inline app_builder &copyright(const std::string &notice) {
       app_.copyright_ = notice;
       return *this;
     }
 
-    // Sets the contact information for this program, the information will get displayed when flag `--help` or
-    // subcommand `help` is used.
+    // Sets the contact information for this program, the information will get displayed when flag `--help` is used.
     inline app_builder &contact_info(const std::string &info) {
       app_.contact_info_ = info;
       return *this;
     }
 
-    // Sets the short version number for this program, for example "1.2.3". This will get displayed when flag `-v` is
+    // Sets the short version number for this program, for example "1.2.3". This will get displayed when flag `-V` is
     // used.
     inline app_builder &version(const std::string &version) {
       app_.version_ = version;
@@ -4263,8 +4423,7 @@ namespace cap {
       return *this;
     }
 
-    // Sets a custom usage string for this program. This usage string will get displayed when flag `-h/--help` or
-    // subcommand `helpshort/help` is used.
+    // Sets a custom usage string for this program. This usage string will get displayed when flag `-h/--help` is used.
     // Note:
     // 1. If the custom usage string is not empty, cap will NOT automatically generate usage for the program.
     inline app_builder &custom_usage(const std::string &usage) {
@@ -4272,8 +4431,7 @@ namespace cap {
       return *this;
     }
 
-    // Sets a custom concise help string for this program. This help string will get displayed when flag `-h` or
-    // subcommand `helpshort` is used.
+    // Sets a custom concise help string for this program. This help string will get displayed when flag `-h` is used.
     // Note:
     // 1. If the custom help string is not empty, cap will NOT automatically generate short help for the program.
     inline app_builder &custom_short_help(const std::string &msg) {
@@ -4281,8 +4439,8 @@ namespace cap {
       return *this;
     }
 
-    // Sets a custom detailed help text for this program. This help string will get displayed when flag `--help` or
-    // subcommand `help` is used.
+    // Sets a custom detailed help text for this program. This help string will get displayed when flag `--help` is
+    // used.
     // Note:
     // 1. If the custom help text is not empty, cap will NOT automatically generate long help for the program.
     inline app_builder &custom_long_help(const std::string &text) {
@@ -4304,7 +4462,7 @@ namespace cap {
 
     // If sets to `true`, the help text will show colors.
     // Note:
-    // 1. This setting won't take effect if the custom help text if used.
+    // 1. This setting won't take effect if the custom help text is used.
     inline app_builder &colored_help(bool use_color = true) {
       app_.colored_help_ = use_color;
       return *this;
@@ -4318,11 +4476,11 @@ namespace cap {
       return *this;
     }
 
-    // If sets to `true`, cap will not capture `help/helpshort` subcommand or `-h/--help` flag, you should define what
-    // happens in your program if these arguments were used.
+    // If sets to `true`, cap will not capture `-h/--help` flag, you should define what happens in your program if
+    // these arguments were used.
     // Note:
-    // 1. The capture behaviour is: when parsing arguments, if cap encountered subcommand `help/helpshort` or flag
-    // `-h/--help`, it will stop parsing, print help messages and then exit the program.
+    // 1. The capture behaviour is: when parsing arguments, if cap encountered flag `-h/--help`, it will stop parsing,
+    // print help messages and then exit the program.
     inline app_builder &disable_help_capture(bool no_capture = true) {
       app_.app_parser_.capture_help_flag_ = !no_capture;
       return *this;
@@ -4348,7 +4506,7 @@ namespace cap {
     }
 
     // Sets the examples text. The examples text is meant to demonstrate how to use this program, it will get displayed
-    // when flag `-h/--help` or subcommand `help/helpshort` is used.
+    // when flag `-h/--help` is used.
     inline app_builder &examples(const std::string &app_examples) {
       app_.examples_ = app_examples;
       return *this;
@@ -4394,8 +4552,8 @@ namespace cap {
     // Adds a subcommand for the program.
     app_builder &add_subcommand(const subcommand &sub) {
       subcommand_assert(sub);
-      app_.max_subcommand_name_length_ = (std::max) (app_.max_subcommand_name_length_, sub.name_.size());
       if (!sub.is_hidden) {
+        app_.max_subcommand_name_length_ = (std::max) (app_.max_subcommand_name_length_, sub.name_.size());
         app_.subcommands_not_all_hidden_ = true;
       }
       app_.subcommands_.push_back(sub);
@@ -4415,26 +4573,28 @@ namespace cap {
     }
 
    private:
-    void add_help_flag() {
+    static void add_help_flag(app *target) {
       flag help_flag = flag::build("help").arg_short('h').arg_long("help").help("Prints help information").global();
-      app_.global_args_.push_back(global_args{"help", arg_type::FLAG});
-      app_.app_parser_.add_flag(help_flag);
+      target->global_args_.push_back(global_args{"help", arg_type::FLAG});
+      target->app_parser_.add_flag(help_flag);
     }
 
-    void add_version_flag() {
+    static void add_version_flag(app *target) {
       flag version_flag = flag::build("version").arg_short('V').arg_long("version").help("Prints version information");
-      app_.app_parser_.add_flag(version_flag);
+      target->app_parser_.add_flag(version_flag);
     }
 
-    inline bool app_already_has_flag(const std::string &flag_name, char sht, const std::string &lng) {
-      return app_.app_parser_.existing_arg_names_.find(flag_name) != app_.app_parser_.existing_arg_names_.end()
-          || app_.app_parser_.existing_arg_shorts_.find(sht) != app_.app_parser_.existing_arg_shorts_.end()
-          || app_.app_parser_.existing_arg_longs_.find(lng) != app_.app_parser_.existing_arg_longs_.end();
+    static inline bool app_already_has_flag(const app &target, const std::string &flag_name, char sht,
+                                            const std::string &lng) {
+      return target.app_parser_.existing_arg_names_.find(flag_name) != target.app_parser_.existing_arg_names_.end()
+          || target.app_parser_.existing_arg_shorts_.find(sht) != target.app_parser_.existing_arg_shorts_.end()
+          || target.app_parser_.existing_arg_longs_.find(lng) != target.app_parser_.existing_arg_longs_.end();
     }
 
-    inline bool sub_already_has_flag(const std::string &flag_name, char sht, const std::string &lng) {
+    static inline bool sub_already_has_flag(const app &target, const std::string &flag_name, char sht,
+                                            const std::string &lng) {
       return std::any_of(
-          app_.subcommands_.begin(), app_.subcommands_.end(), [&flag_name, &sht, &lng](const subcommand &sub) {
+          target.subcommands_.begin(), target.subcommands_.end(), [&flag_name, &sht, &lng](const subcommand &sub) {
             return sub.sub_parser_.existing_arg_names_.find(flag_name) != sub.sub_parser_.existing_arg_names_.end()
                 || sub.sub_parser_.existing_arg_shorts_.find(sht) != sub.sub_parser_.existing_arg_shorts_.end()
                 || sub.sub_parser_.existing_arg_longs_.find(lng) != sub.sub_parser_.existing_arg_longs_.end();
@@ -4445,33 +4605,34 @@ namespace cap {
     // duplicated and does not get its -h/-V hijacked by cap's auto-capture) runs in both debug and
     // release builds: the existing_arg_* sets it reads are populated in both. Only subcommand_assert
     // below differs by build mode.
-    void add_help_and_version() {
-      bool no_help_flag_ =
-          app_.no_help_flag_ || app_already_has_flag("help", 'h', "help") || sub_already_has_flag("help", 'h', "help");
-      app_.app_parser_.capture_help_flag_ = app_.app_parser_.capture_help_flag_ && !no_help_flag_;
-      if (no_help_flag_) {
-        if (!app_.no_help_flag_) {
+    static void add_help_and_version(app *target) {
+      bool no_help_flag = target->no_help_flag_ || app_already_has_flag(*target, "help", 'h', "help")
+          || sub_already_has_flag(*target, "help", 'h', "help");
+      target->app_parser_.capture_help_flag_ = target->app_parser_.capture_help_flag_ && !no_help_flag;
+      if (no_help_flag) {
+        if (!target->no_help_flag_) {
           warning(
               "will not generate help flag because it is already defined, "
-              "you should call `no_help_flag` implicitly");
-          app_.no_help_flag_ = no_help_flag_;
+              "you should call `no_help_flag` explicitly");
+          target->no_help_flag_ = no_help_flag;
         }
       } else {
-        add_help_flag();
+        add_help_flag(target);
       }
 
-      bool version_not_set = app_.version_.empty() && app_.long_version_.empty();
-      bool no_version_flag_ = app_.no_version_flag_ || app_already_has_flag("version", 'V', "version");
-      app_.app_parser_.capture_version_flag_ = app_.app_parser_.capture_version_flag_ && !no_version_flag_;
-      if (no_version_flag_) {
-        if (!app_.no_version_flag_ && !version_not_set) {
+      bool version_not_set = target->version_.empty() && target->long_version_.empty();
+      bool no_version_flag =
+          target->no_version_flag_ || version_not_set || app_already_has_flag(*target, "version", 'V', "version");
+      target->app_parser_.capture_version_flag_ = target->app_parser_.capture_version_flag_ && !no_version_flag;
+      if (no_version_flag) {
+        if (!target->no_version_flag_ && !version_not_set) {
           warning(
               "will not generate version flag because it is already defined, you should call `no_version_flag` "
-              "implicitly");
+              "explicitly");
         }
-        app_.no_version_flag_ = no_version_flag_;
+        target->no_version_flag_ = no_version_flag;
       } else {
-        add_version_flag();
+        add_version_flag(target);
       }
     }
 
@@ -4495,7 +4656,7 @@ namespace cap {
     }
 
     template<class Iter>
-    void check_global_arg(const Iter &it, const subcommand &sub) {
+    static void check_global_arg(const Iter &it, const subcommand &sub) {
       // Check if the name of a global argument already exists in this subcommand.
       if (sub.sub_parser_.existing_arg_names_.find(it->name_) != sub.sub_parser_.existing_arg_names_.end()) {
         panic(argument_name_already_exists(it->name_));
@@ -4519,23 +4680,27 @@ namespace cap {
       }
     }
 
-    void verify_subcommands() {
-      for (auto sub : app_.subcommands_) {
-        for (const auto &arg : app_.global_args_) {
-          // The existence of global arguments are already confirmed, just erase them.
-          sub.sub_parser_.args_with_present_rules_.erase(arg.name);
-
+    static void verify_subcommands(app *target) {
+      for (auto &sub : target->subcommands_) {
+        for (const auto &arg : target->global_args_) {
+          // Check global option default constraint before erasing the global reference from the subcommand.
           if (arg.argument_type == arg_type::FLAG) {
-            const auto it = app_.app_parser_.find_flag(arg.name);
-            if (it != app_.app_parser_.flags_.end()) {
+            const auto it = target->app_parser_.find_flag(arg.name);
+            if (it != target->app_parser_.flags_.end()) {
               check_global_arg(it, sub);
             }
           } else if (arg.argument_type == arg_type::OPTION) {
-            const auto it = app_.app_parser_.find_option(arg.name);
-            if (it != app_.app_parser_.options_.end()) {
+            const auto it = target->app_parser_.find_option(arg.name);
+            if (it != target->app_parser_.options_.end()) {
               check_global_arg(it, sub);
+              const auto ref_it = sub.sub_parser_.args_with_present_rules_.find(arg.name);
+              if (ref_it != sub.sub_parser_.args_with_present_rules_.end() && it->has_default_) {
+                panic(argument_cannot_have_default_value(arg.name, ref_it->second));
+              }
             }
           }
+          // The existence of global arguments are already confirmed, just erase them.
+          sub.sub_parser_.args_with_present_rules_.erase(arg.name);
         }
         sub.sub_parser_.do_verify();
       }

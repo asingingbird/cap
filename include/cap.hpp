@@ -12,7 +12,8 @@
 
 // `CAP_COLORED_LOG` controls whether cap should print colored logs.
 // Note:
-// 1. `CAP_COLORED_LOG` is only affective when `CAP_NO_EXCEPTIONS` is defined.
+// 1. Colors error logs when `CAP_NO_EXCEPTIONS` is defined, and also colors
+//    `warning()` messages regardless of `CAP_NO_EXCEPTIONS`.
 // #define CAP_COLORED_LOG
 
 #include "app.hpp"

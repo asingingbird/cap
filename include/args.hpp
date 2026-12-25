@@ -15,7 +15,7 @@ namespace cap {
   class subcommand;
   class subcommand_builder;
 
-#define MAKE_FRIENDS        \
+#define CAP_MAKE_FRIENDS    \
   friend class parser;      \
   friend class app;         \
   friend class app_builder; \
@@ -37,7 +37,7 @@ namespace cap {
 
   // The representation of a command line argument.
   class arg_base {
-    MAKE_FRIENDS
+    CAP_MAKE_FRIENDS
 
    protected:
     arg_base() = default;
@@ -92,7 +92,7 @@ namespace cap {
   };
 
   class arg_with_value : public arg_base {
-    MAKE_FRIENDS
+    CAP_MAKE_FRIENDS
 
    protected:
     arg_with_value() = default;
@@ -109,16 +109,13 @@ namespace cap {
     // If case_insensitive_ is set, it allows the argument value to pass the check of the possible values, even when
     // the case differs from the specified possible values.
     bool case_insensitive_ = false;
-    // If set, a token starting with `-` is accepted as this argument's value (e.g. a negative number or a
-    // `-`-prefixed expression) instead of being parsed as an option, as long as it is not a known option.
-    bool allow_hyphen_values_ = false;
   };
 
   class flag_builder;
 
   class flag : public arg_base {
     friend class flag_builder;
-    MAKE_FRIENDS
+    CAP_MAKE_FRIENDS
 
    public:
     // Builds a `flag` with a specific flag name, the name cannot be empty.
@@ -264,7 +261,7 @@ namespace cap {
 
   class option : public arg_with_value {
     friend class option_builder;
-    MAKE_FRIENDS
+    CAP_MAKE_FRIENDS
 
    public:
     // Builds an `option` with a specific option name, the name cannot be empty.
@@ -470,7 +467,7 @@ namespace cap {
 
   class positional : public arg_with_value {
     friend class positional_builder;
-    MAKE_FRIENDS
+    CAP_MAKE_FRIENDS
 
    public:
     // Builds a `positional` with a specific positional argument name, the name cannot be empty.
@@ -478,6 +475,10 @@ namespace cap {
 
    private:
     positional() = default;
+
+    // If set, a token starting with `-` is accepted as this positional's value (e.g. a negative number or a
+    // `-`-prefixed expression) instead of being parsed as an option, as long as it is not a known option.
+    bool allow_hyphen_values_ = false;
   };
 
   class positional_builder {
@@ -594,6 +595,8 @@ namespace cap {
   inline positional_builder positional::build(std::string name) {
     return positional_builder(std::move(name));
   }
+
+#undef CAP_MAKE_FRIENDS
 } // namespace cap
 
 #endif // CAP_ARGS_H

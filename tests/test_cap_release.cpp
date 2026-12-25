@@ -47,3 +47,14 @@ TEST_CASE("release: auto help and version are still added when no conflict exist
   REQUIRE(count_occurrences(help, "--help") == 1);
   REQUIRE(count_occurrences(help, "--version") == 1);
 }
+
+TEST_CASE("release: no version flag is added when version is unset", "release") {
+  app app_ = app::build("prog");
+  REQUIRE(count_occurrences(app_.help(), "--version") == 0);
+}
+
+TEST_CASE("release: values_of rejects non-multiple argument", "release") {
+  app app_ = app::build("prog").add_option(option::build("opt").arg_short('o').value_name("V"));
+  arg_matches m = app_.parse_list({"prog", "-o", "hello"});
+  REQUIRE_THROWS_AS(m.values_of("opt"), argument_cannot_access_multiple_values);
+}

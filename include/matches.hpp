@@ -1,10 +1,12 @@
 #ifndef CAP_MATCHES_H
 #define CAP_MATCHES_H
 
+#include <cctype>
+#include <cerrno>
 #include <climits>
 #include <cstdint>
+#include <cstdlib>
 #include <memory>
-#include <stdexcept>
 #include <unordered_map>
 
 #include "args.hpp"
@@ -12,112 +14,141 @@
 #include "exceptions.hpp"
 
 namespace cap {
-#define CAP_DEFINE_CONVERT_SIGNED(num_type, type_min, type_max)                              \
-  void convert_value(const std::string &value, const arg_type &arg_type, num_type *result) { \
-    if (arg_type == arg_type::FLAG) {                                                        \
-      /* Flags hold no value; presence converts to 1. Use occurrences_of() for the count. */ \
-      *result = 1;                                                                           \
-      return;                                                                                \
-    }                                                                                        \
-                                                                                             \
-    std::string arg_string = get_arg() + "=" + value;                                        \
-    size_t chars_processed = 0;                                                              \
-    long long parsed = 0;                                                                    \
-    try {                                                                                    \
-      parsed = std::stoll(value, &chars_processed);                                          \
-    } catch (std::invalid_argument &) {                                                      \
-      throw argument_illegal_cast(arg_string, value, #num_type);                             \
-    } catch (std::out_of_range &) {                                                          \
-      throw argument_out_of_range(arg_string, value, #num_type);                             \
-    }                                                                                        \
-                                                                                             \
-    if (chars_processed != value.size()) {                                                   \
-      throw argument_illegal_cast(arg_string, value, #num_type);                             \
-    }                                                                                        \
-    if (parsed < (long long) (type_min) || parsed > (long long) (type_max)) {                \
-      throw argument_out_of_range(arg_string, value, #num_type);                             \
-    }                                                                                        \
-    *result = (num_type) parsed;                                                             \
+#define CAP_DEFINE_CONVERT_SIGNED(num_type, type_min, type_max)                                                        \
+  bool convert_value(const std::string &value, const arg_type &arg_type, num_type *result, convert_error *err) const { \
+    if (arg_type == arg_type::FLAG) {                                                                                  \
+      /* Flags hold no value; presence converts to 1. Use occurrences_of() for the count. */                           \
+      *result = 1;                                                                                                     \
+      return true;                                                                                                     \
+    }                                                                                                                  \
+                                                                                                                       \
+    const std::string arg_string = get_arg() + "=" + value;                                                            \
+    const char *begin = value.c_str();                                                                                 \
+    char *end = nullptr;                                                                                               \
+    errno = 0;                                                                                                         \
+    const long long parsed = std::strtoll(begin, &end, 10);                                                            \
+                                                                                                                       \
+    if (end == begin || static_cast<size_t>(end - begin) != value.size()) {                                            \
+      err->status = convert_status::illegal_cast;                                                                      \
+      err->arg = arg_string;                                                                                           \
+      err->value = value;                                                                                              \
+      err->type_name = #num_type;                                                                                      \
+      return false;                                                                                                    \
+    }                                                                                                                  \
+    if (errno == ERANGE || parsed < static_cast<long long>(type_min) || parsed > static_cast<long long>(type_max)) {   \
+      err->status = convert_status::out_of_range;                                                                      \
+      err->arg = arg_string;                                                                                           \
+      err->value = value;                                                                                              \
+      err->type_name = #num_type;                                                                                      \
+      return false;                                                                                                    \
+    }                                                                                                                  \
+    *result = static_cast<num_type>(parsed);                                                                           \
+    return true;                                                                                                       \
   }
 
-#define CAP_DEFINE_CONVERT_UNSIGNED(num_type, func, type_max)                                 \
-  void convert_value(const std::string &value, const arg_type &arg_type, num_type *result) {  \
-    if (arg_type == arg_type::FLAG) {                                                         \
-      /* Flags hold no value; presence converts to 1. Use occurrences_of() for the count. */  \
-      *result = 1;                                                                            \
-      return;                                                                                 \
-    }                                                                                         \
-                                                                                              \
-    std::string arg_string = get_arg() + "=" + value;                                         \
-    /* stoul/stoull silently wrap a leading '-' (e.g. "-1" -> max); reject negatives here. */ \
-    size_t sign_pos = value.find_first_not_of(" \t\n\r\f\v");                                 \
-    if (sign_pos != std::string::npos && value[sign_pos] == '-') {                            \
-      throw argument_out_of_range(arg_string, value, #num_type);                              \
-    }                                                                                         \
-                                                                                              \
-    size_t chars_processed = 0;                                                               \
-    unsigned long long parsed = 0;                                                            \
-    try {                                                                                     \
-      parsed = func(value, &chars_processed);                                                 \
-    } catch (std::invalid_argument &) {                                                       \
-      throw argument_illegal_cast(arg_string, value, #num_type);                              \
-    } catch (std::out_of_range &) {                                                           \
-      throw argument_out_of_range(arg_string, value, #num_type);                              \
-    }                                                                                         \
-                                                                                              \
-    if (chars_processed != value.size()) {                                                    \
-      throw argument_illegal_cast(arg_string, value, #num_type);                              \
-    }                                                                                         \
-    if (parsed > (unsigned long long) (type_max)) {                                           \
-      throw argument_out_of_range(arg_string, value, #num_type);                              \
-    }                                                                                         \
-    *result = (num_type) parsed;                                                              \
+#define CAP_DEFINE_CONVERT_UNSIGNED(num_type, type_max)                                                                \
+  bool convert_value(const std::string &value, const arg_type &arg_type, num_type *result, convert_error *err) const { \
+    if (arg_type == arg_type::FLAG) {                                                                                  \
+      /* Flags hold no value; presence converts to 1. Use occurrences_of() for the count. */                           \
+      *result = 1;                                                                                                     \
+      return true;                                                                                                     \
+    }                                                                                                                  \
+                                                                                                                       \
+    const std::string arg_string = get_arg() + "=" + value;                                                            \
+    const char *begin = value.c_str();                                                                                 \
+    char *end = nullptr;                                                                                               \
+    errno = 0;                                                                                                         \
+    const unsigned long long parsed = std::strtoull(begin, &end, 10);                                                  \
+                                                                                                                       \
+    if (end == begin || static_cast<size_t>(end - begin) != value.size()) {                                            \
+      err->status = convert_status::illegal_cast;                                                                      \
+      err->arg = arg_string;                                                                                           \
+      err->value = value;                                                                                              \
+      err->type_name = #num_type;                                                                                      \
+      return false;                                                                                                    \
+    }                                                                                                                  \
+    /* strtoull silently wraps a leading '-' (e.g. "-1" -> max); reject negatives as out of range. */                  \
+    size_t sign_pos = value.find_first_not_of(" \t\n\r\f\v");                                                          \
+    if (sign_pos != std::string::npos && value[sign_pos] == '-') {                                                     \
+      err->status = convert_status::out_of_range;                                                                      \
+      err->arg = arg_string;                                                                                           \
+      err->value = value;                                                                                              \
+      err->type_name = #num_type;                                                                                      \
+      return false;                                                                                                    \
+    }                                                                                                                  \
+    if (errno == ERANGE || parsed > static_cast<unsigned long long>(type_max)) {                                       \
+      err->status = convert_status::out_of_range;                                                                      \
+      err->arg = arg_string;                                                                                           \
+      err->value = value;                                                                                              \
+      err->type_name = #num_type;                                                                                      \
+      return false;                                                                                                    \
+    }                                                                                                                  \
+    *result = static_cast<num_type>(parsed);                                                                           \
+    return true;                                                                                                       \
   }
 
-#define CAP_DEFINE_CONVERT_FLOAT_POINT(num_type, func)                                       \
-  void convert_value(const std::string &value, const arg_type &arg_type, num_type *result) { \
-    if (arg_type == arg_type::FLAG) {                                                        \
-      /* Flags hold no value; presence converts to 1. Use occurrences_of() for the count. */ \
-      *result = 1;                                                                           \
-      return;                                                                                \
-    }                                                                                        \
-                                                                                             \
-    size_t chars_processed = 0;                                                              \
-    std::string arg_string = get_arg() + "=" + value;                                        \
-    try {                                                                                    \
-      *result = func(value, &chars_processed);                                               \
-    } catch (std::invalid_argument &) {                                                      \
-      throw argument_illegal_cast(arg_string, value, #num_type);                             \
-    } catch (std::out_of_range &) {                                                          \
-      throw argument_out_of_range(arg_string, value, #num_type);                             \
-    } catch (std::exception &) {                                                             \
-      throw;                                                                                 \
-    }                                                                                        \
-                                                                                             \
-    if (chars_processed != value.size()) {                                                   \
-      throw argument_illegal_cast(arg_string, value, #num_type);                             \
-    }                                                                                        \
+#define CAP_DEFINE_CONVERT_FLOAT_POINT(num_type, func)                                                                 \
+  bool convert_value(const std::string &value, const arg_type &arg_type, num_type *result, convert_error *err) const { \
+    if (arg_type == arg_type::FLAG) {                                                                                  \
+      /* Flags hold no value; presence converts to 1. Use occurrences_of() for the count. */                           \
+      *result = 1;                                                                                                     \
+      return true;                                                                                                     \
+    }                                                                                                                  \
+                                                                                                                       \
+    const std::string arg_string = get_arg() + "=" + value;                                                            \
+    const char *begin = value.c_str();                                                                                 \
+    char *end = nullptr;                                                                                               \
+    errno = 0;                                                                                                         \
+    const num_type parsed = func(begin, &end);                                                                         \
+                                                                                                                       \
+    if (end == begin || static_cast<size_t>(end - begin) != value.size()) {                                            \
+      err->status = convert_status::illegal_cast;                                                                      \
+      err->arg = arg_string;                                                                                           \
+      err->value = value;                                                                                              \
+      err->type_name = #num_type;                                                                                      \
+      return false;                                                                                                    \
+    }                                                                                                                  \
+    if (errno == ERANGE) {                                                                                             \
+      err->status = convert_status::out_of_range;                                                                      \
+      err->arg = arg_string;                                                                                           \
+      err->value = value;                                                                                              \
+      err->type_name = #num_type;                                                                                      \
+      return false;                                                                                                    \
+    }                                                                                                                  \
+    *result = parsed;                                                                                                  \
+    return true;                                                                                                       \
   }
 
-#define CAP_DEFINE_CONVERT(num_type)                  \
-  void convert(num_type *result) {                    \
-    if (arg_type_ == arg_type::FLAG) {                \
-      *result = 1;                                    \
-      return;                                         \
-    }                                                 \
-    convert_value(values_.back(), arg_type_, result); \
-  }                                                   \
-                                                      \
-  void convert(std::vector<num_type> *list) {         \
-    check_multiple_or_throw();                        \
-                                                      \
-    list->clear();                                    \
-    list->reserve((size_t) occurs_);                  \
-    for (auto const &value : values_) {               \
-      num_type v;                                     \
-      convert_value(value, arg_type_, &v);            \
-      list->push_back(v);                             \
-    }                                                 \
+#define CAP_DEFINE_CONVERT(num_type)                                                \
+  bool convert(num_type *result, convert_error *err) const {                        \
+    if (arg_type_ == arg_type::FLAG) {                                              \
+      *result = 1;                                                                  \
+      return true;                                                                  \
+    }                                                                               \
+    return convert_value(values_.back(), arg_type_, result, err);                   \
+  }                                                                                 \
+                                                                                    \
+  bool convert(std::vector<num_type> *list, convert_error *err) const {             \
+    if (!check_multiple(err)) {                                                     \
+      return false;                                                                 \
+    }                                                                               \
+                                                                                    \
+    list->clear();                                                                  \
+    list->reserve(arg_type_ == arg_type::FLAG ? (size_t) occurs_ : values_.size()); \
+    if (arg_type_ == arg_type::FLAG) {                                              \
+      for (uint64_t i = 0; i < occurs_; ++i) {                                      \
+        list->push_back(static_cast<num_type>(1));                                  \
+      }                                                                             \
+      return true;                                                                  \
+    }                                                                               \
+    for (auto const &value : values_) {                                             \
+      num_type v;                                                                   \
+      if (!convert_value(value, arg_type_, &v, err)) {                              \
+        return false;                                                               \
+      }                                                                             \
+      list->push_back(v);                                                           \
+    }                                                                               \
+    return true;                                                                    \
   }
 
   class app;
@@ -130,18 +161,14 @@ namespace cap {
     friend class arg_matches;
 
    public:
-    // Converts the string-typed value into another type, raises an exception if the conversion cannot be performed.
+    // Converts the string-typed value into another type, raises an exception (or exits under
+    // CAP_NO_EXCEPTIONS) if the conversion cannot be performed.
     template<typename Rt>
-    Rt as() {
-      Rt t;
-      try {
-        convert(&t);
-      } catch (argument_illegal_cast &e) {
-        panic(e);
-      } catch (argument_out_of_range &e) {
-        panic(e);
-      } catch (std::exception &e) {
-        panic(e);
+    Rt as() const {
+      Rt t{};
+      convert_error err;
+      if (!convert(&t, &err)) {
+        panic_for_error(err);
       }
       return t;
     }
@@ -150,11 +177,10 @@ namespace cap {
     // performed. If `is_ok` is not `NULL`, it will be set to `true/false` on success/failure. Any failure yields
     // the fallback, including API misuse such as requesting a vector from a non-multiple() argument.
     template<typename Rt>
-    Rt as_or(Rt fallback, bool *is_ok = nullptr) {
-      Rt t;
-      try {
-        convert(&t);
-      } catch (std::exception &) {
+    Rt as_or(Rt fallback, bool *is_ok = nullptr) const {
+      Rt t{};
+      convert_error err;
+      if (!convert(&t, &err)) {
         if (is_ok != nullptr) {
           *is_ok = false;
         }
@@ -205,50 +231,142 @@ namespace cap {
     }
 
    private:
-    CAP_DEFINE_CONVERT_SIGNED(char, INT8_MIN, INT8_MAX);
+    enum class convert_status {
+      ok,
+      illegal_cast,
+      out_of_range,
+      not_multiple,
+    };
 
-    CAP_DEFINE_CONVERT_SIGNED(short, INT16_MIN, INT16_MAX);
+    struct convert_error {
+      convert_status status = convert_status::ok;
+      std::string arg;
+      std::string value;
+      std::string type_name;
+    };
 
-    CAP_DEFINE_CONVERT_SIGNED(int, INT32_MIN, INT32_MAX);
+    [[noreturn]] static void panic_for_error(const convert_error &err) {
+      if (err.status == convert_status::out_of_range) {
+        panic(argument_out_of_range(err.arg, err.value, err.type_name));
+      }
+      if (err.status == convert_status::not_multiple) {
+        panic(argument_cannot_access_multiple_values(err.arg));
+      }
+      panic(argument_illegal_cast(err.arg, err.value, err.type_name));
+    }
+
+    bool convert_value(const std::string &value, const arg_type &arg_type, bool *result, convert_error *err) const {
+      if (arg_type == arg_type::FLAG) {
+        *result = true;
+        return true;
+      }
+      std::string lower;
+      lower.reserve(value.size());
+      for (char c : value) {
+        lower.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+      }
+      if (lower == "true" || lower == "1") {
+        *result = true;
+        return true;
+      }
+      if (lower == "false" || lower == "0") {
+        *result = false;
+        return true;
+      }
+      err->status = convert_status::illegal_cast;
+      err->arg = get_arg() + "=" + value;
+      err->value = value;
+      err->type_name = "bool";
+      return false;
+    }
+
+#if CHAR_MIN < 0
+    CAP_DEFINE_CONVERT_SIGNED(char, CHAR_MIN, CHAR_MAX);
+#else
+    CAP_DEFINE_CONVERT_UNSIGNED(char, CHAR_MAX);
+#endif
+
+    CAP_DEFINE_CONVERT_SIGNED(signed char, SCHAR_MIN, SCHAR_MAX);
+
+    CAP_DEFINE_CONVERT_SIGNED(short, SHRT_MIN, SHRT_MAX);
+
+    CAP_DEFINE_CONVERT_SIGNED(int, INT_MIN, INT_MAX);
 
     CAP_DEFINE_CONVERT_SIGNED(long, LONG_MIN, LONG_MAX);
 
     CAP_DEFINE_CONVERT_SIGNED(long long, LLONG_MIN, LLONG_MAX);
 
-    CAP_DEFINE_CONVERT_UNSIGNED(unsigned char, stoul, UINT8_MAX);
+    CAP_DEFINE_CONVERT_UNSIGNED(unsigned char, UCHAR_MAX);
 
-    CAP_DEFINE_CONVERT_UNSIGNED(unsigned short, stoul, UINT16_MAX);
+    CAP_DEFINE_CONVERT_UNSIGNED(unsigned short, USHRT_MAX);
 
-    CAP_DEFINE_CONVERT_UNSIGNED(unsigned int, stoul, UINT32_MAX);
+    CAP_DEFINE_CONVERT_UNSIGNED(unsigned int, UINT_MAX);
 
-    CAP_DEFINE_CONVERT_UNSIGNED(unsigned long, stoul, ULONG_MAX);
+    CAP_DEFINE_CONVERT_UNSIGNED(unsigned long, ULONG_MAX);
 
-    CAP_DEFINE_CONVERT_UNSIGNED(unsigned long long, stoull, ULLONG_MAX);
+    CAP_DEFINE_CONVERT_UNSIGNED(unsigned long long, ULLONG_MAX);
 
-    CAP_DEFINE_CONVERT_FLOAT_POINT(float, stof);
+    CAP_DEFINE_CONVERT_FLOAT_POINT(float, std::strtof);
 
-    CAP_DEFINE_CONVERT_FLOAT_POINT(double, stod);
+    CAP_DEFINE_CONVERT_FLOAT_POINT(double, std::strtod);
 
-    CAP_DEFINE_CONVERT_FLOAT_POINT(long double, stold);
+    CAP_DEFINE_CONVERT_FLOAT_POINT(long double, std::strtold);
 
-    void convert(std::string *result) {
+    bool convert(std::string *result, convert_error *err) const {
+      (void) err;
       if (arg_type_ == arg_type::FLAG) {
         *result = "true";
-        return;
+        return true;
       }
       *result = values_.back();
+      return true;
     }
 
-    void convert(std::vector<std::string> *list) {
-      check_multiple_or_throw();
+    bool convert(std::vector<std::string> *list, convert_error *err) const {
+      if (!check_multiple(err)) {
+        return false;
+      }
       if (arg_type_ == arg_type::FLAG) {
         *list = std::vector<std::string>((size_t) occurs_, "true");
       } else {
         *list = values_;
       }
+      return true;
+    }
+
+    bool convert(bool *result, convert_error *err) const {
+      if (arg_type_ == arg_type::FLAG) {
+        *result = true;
+        return true;
+      }
+      return convert_value(values_.back(), arg_type_, result, err);
+    }
+
+    bool convert(std::vector<bool> *list, convert_error *err) const {
+      if (!check_multiple(err)) {
+        return false;
+      }
+      list->clear();
+      list->reserve(arg_type_ == arg_type::FLAG ? (size_t) occurs_ : values_.size());
+      if (arg_type_ == arg_type::FLAG) {
+        for (uint64_t i = 0; i < occurs_; ++i) {
+          list->push_back(true);
+        }
+        return true;
+      }
+      for (const auto &value : values_) {
+        bool v = false;
+        if (!convert_value(value, arg_type_, &v, err)) {
+          return false;
+        }
+        list->push_back(v);
+      }
+      return true;
     }
 
     CAP_DEFINE_CONVERT(char);
+
+    CAP_DEFINE_CONVERT(signed char);
 
     CAP_DEFINE_CONVERT(short);
 
@@ -274,10 +392,13 @@ namespace cap {
 
     CAP_DEFINE_CONVERT(unsigned long long);
 
-    void check_multiple_or_throw() {
+    bool check_multiple(convert_error *err) const {
       if (!allow_multiple_) {
-        throw argument_cannot_access_multiple_values(name_);
+        err->status = convert_status::not_multiple;
+        err->arg = name_;
+        return false;
       }
+      return true;
     }
 
     std::string get_arg() const {
@@ -398,11 +519,9 @@ namespace cap {
       if (it == args_.end()) {
         return {};
       }
-#ifdef CAP_ENABLE_DEBUG
       if (!it->second.allow_multiple_) {
         panic(argument_cannot_access_multiple_values(arg_name));
       }
-#endif
       if (it->second.arg_type_ == arg_type::FLAG) {
         return {(size_t) it->second.occurs_, "true"};
       }
@@ -418,11 +537,16 @@ namespace cap {
       if (it == args_.end()) {
         return {};
       }
+#ifdef CAP_ENABLE_DEBUG
+      if (!it->second.can_be_reversed_) {
+        panic(argument_not_reversible(arg_name));
+      }
+#endif
       return it->second.values_reversed_;
     }
 
-    // Returns an `matched_arg` object which can be converted into other types afterwards.
-    matched_arg operator[](const std::string &arg_name) const {
+    // Returns a reference to the `matched_arg` object which can be converted into other types afterwards.
+    const matched_arg &operator[](const std::string &arg_name) const {
       check_arg_name(arg_name);
       auto it = args_.find(arg_name);
       if (it == args_.end()) {
@@ -462,8 +586,7 @@ namespace cap {
     // This check is meant to prevent accessing an undefined argument, make it easier to notice when typing a wrong
     // argument name.
     void check_arg_name(const std::string &arg_name) const {
-      auto it = arg_names_->find(arg_name);
-      if (it == arg_names_->end()) {
+      if (arg_names_ == nullptr || arg_names_->find(arg_name) == arg_names_->end()) {
         panic(access_undefined_argument(arg_name));
       }
     }
@@ -481,5 +604,10 @@ namespace cap {
 
     std::vector<std::string> sequence_;
   };
+
+#undef CAP_DEFINE_CONVERT_SIGNED
+#undef CAP_DEFINE_CONVERT_UNSIGNED
+#undef CAP_DEFINE_CONVERT_FLOAT_POINT
+#undef CAP_DEFINE_CONVERT
 } // namespace cap
 #endif // CAP_MATCHES_H

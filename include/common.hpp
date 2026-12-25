@@ -8,42 +8,54 @@
 #include <vector>
 
 namespace cap {
-// Return codes.
-#define CODE_FOR_HELP 110
-#define CODE_FOR_VERSION 111
-#define CODE_FOR_SUBCOMMAND 112
+  namespace detail {
+    // Return codes.
+    constexpr int kCodeForHelp = 110;
+    constexpr int kCodeForVersion = 111;
+    constexpr int kCodeForSubcommand = 112;
 
-// Terminal colors.
-#define SGR_RESET "\x1b[0m"
-#define COLOR_BLACK "\x1b[30m"
-#define COLOR_RED "\x1b[31m"
-#define COLOR_GREEN "\x1b[32m"
-#define COLOR_YELLOW "\x1b[33m"
-#define COLOR_BLUE "\x1b[34m"
-#define COLOR_MAGENTA "\x1b[35m"
-#define COLOR_CYAN "\x1b[36m"
-#define COLOR_WHITE "\x1b[37m"
+    // Terminal colors.
+    constexpr const char *kSgrReset = "\x1b[0m";
+    constexpr const char *kColorBlack = "\x1b[30m";
+    constexpr const char *kColorRed = "\x1b[31m";
+    constexpr const char *kColorGreen = "\x1b[32m";
+    constexpr const char *kColorYellow = "\x1b[33m";
+    constexpr const char *kColorBlue = "\x1b[34m";
+    constexpr const char *kColorMagenta = "\x1b[35m";
+    constexpr const char *kColorCyan = "\x1b[36m";
+    constexpr const char *kColorWhite = "\x1b[37m";
 
-#define STYLE_BOLD "\x1b[1m"
-#define STYLE_DIM "\x1b[2m"
-#define STYLE_UNDERLINED "\x1b[4m"
+    constexpr const char *kStyleBold = "\x1b[1m";
+    constexpr const char *kStyleDim = "\x1b[2m";
+    constexpr const char *kStyleUnderlined = "\x1b[4m";
 
-// Adds color and style to a string
-#define DECORATE(text, color) ((color) + (text) + SGR_RESET)
+    constexpr const char *kProgramNameColor = kColorGreen;
+    constexpr const char *kHelpTypeColor = kColorYellow;
+    constexpr const char *kRegularArgumentColor = kColorGreen;
+    constexpr const char *kRequiredArgumentColor = kColorBlue;
+    constexpr const char *kMultipleArgumentColor = kStyleBold;
 
+    // Adds color and style to a string.
+    inline std::string decorate(const std::string &text, const char *color) {
+      return std::string(color) + text + kSgrReset;
+    }
+
+    inline const char *error_level() {
 #ifdef CAP_COLORED_LOG
-#define ERROR_LEVEL "\x1b[31merror: \x1b[0m"
-#define WARNING_LEVEL "\x1b[33mwarning: \x1b[0m"
+      return "\x1b[31merror: \x1b[0m";
 #else
-#define ERROR_LEVEL "error: "
-#define WARNING_LEVEL "warning: "
+      return "error: ";
 #endif
+    }
 
-#define PROGRAM_NAME_COLOR COLOR_GREEN
-#define HELP_TYPE_COLOR COLOR_YELLOW
-#define REGULAR_ARGUMENT_COLOR COLOR_GREEN
-#define REQUIRED_ARGUMENT_COLOR COLOR_BLUE
-#define MULTIPLE_ARGUMENT_COLOR STYLE_BOLD
+    inline const char *warning_level() {
+#ifdef CAP_COLORED_LOG
+      return "\x1b[33mwarning: \x1b[0m";
+#else
+      return "warning: ";
+#endif
+    }
+  } // namespace detail
 
   // Terminal width settings.
   const size_t TERM_WIDTH_MIN = 60;
@@ -67,6 +79,12 @@ namespace cap {
     return pos == std::string::npos ? full_path : full_path.substr(pos + 1);
   }
 
+  // Get the filename from the full path, accepting any separator character in `delims`.
+  inline std::string filename(const std::string &full_path, const char *delims) {
+    std::string::size_type pos = full_path.find_last_of(delims);
+    return pos == std::string::npos ? full_path : full_path.substr(pos + 1);
+  }
+
   inline std::string join(const std::vector<std::string> &strings, const std::string &delim) {
     std::string delimited_string;
     if (strings.empty()) {
@@ -87,7 +105,7 @@ namespace cap {
       for (const auto &candidate : candidates) {
         if (candidate.size() == target->size()
             && std::equal(candidate.begin(), candidate.end(), target->begin(), [](char c1, char c2) {
-                 return std::tolower(c1) == std::tolower(c2);
+                 return std::tolower(static_cast<unsigned char>(c1)) == std::tolower(static_cast<unsigned char>(c2));
                })) {
           *target = candidate;
           return true;
@@ -111,12 +129,14 @@ namespace cap {
       }
       return;
     }
-    size_t last_pos = margin;
+    size_t last_pos = 0;
     size_t max_len = wrap_at - margin;
     const std::string margin_string(margin, ' ');
     const std::string wrap_string = "\n" + margin_string;
     if (add_margin) {
       text->insert(0, margin_string);
+      last_pos = margin;
+      max_len = wrap_at;
     }
 
     while (max_len < text->size()) {
@@ -125,12 +145,12 @@ namespace cap {
 
       // If no space was found, this might be a very long word, cut it off.
       if (last_space_idx == std::string::npos || last_space_idx < last_pos) {
-        it_start = text->begin() + (long) max_len;
+        it_start = text->begin() + static_cast<std::string::difference_type>(max_len);
         it_end = it_start;
         last_space_idx = max_len;
         // If found, replace the space with a newline and some padding space.
       } else {
-        it_start = text->begin() + (long) last_space_idx;
+        it_start = text->begin() + static_cast<std::string::difference_type>(last_space_idx);
         it_end = it_start + 1;
       }
 
@@ -151,13 +171,14 @@ namespace cap {
       if (i == len && content_len == 0) {
         break;
       }
-      std::string line = text.substr(i, content_len + (j == std::string::npos ? 0 : 1));
+      std::string line = text.substr(i, content_len);
       bool is_blank_or_trailing_segment = content_len == 0;
       wrap_line(&line, margin, wrap_at, i != 0 && !is_blank_or_trailing_segment);
       wrapped_text += line;
       if (j == std::string::npos) {
         break;
       }
+      wrapped_text += '\n';
       i = j + 1;
     }
     return wrapped_text;

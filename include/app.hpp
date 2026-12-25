@@ -66,26 +66,28 @@ namespace cap {
     void create_usage() {
       usage_ = app_name_ + " " + name_;
 
-      if (!sub_parser_.flags_.empty()) {
+      if (sub_parser_.statistics_.show_flags) {
         usage_ += " [FLAGS]";
       }
 
-      if (!sub_parser_.options_.empty()) {
-        size_t count = 0;
+      if (sub_parser_.statistics_.show_options) {
         for (const auto &opt : sub_parser_.statistics_.required_options) {
           usage_ += " " + opt;
-          count++;
         }
-        if (count < sub_parser_.options_.size()) {
+        if (sub_parser_.statistics_.show_optional_options) {
           usage_ += " [OPTIONS]";
         }
       }
 
       for (const auto &pos : sub_parser_.positionals_) {
+        std::string value_name = pos.value_name_;
+        if (pos.allow_multiple_) {
+          value_name += " ...";
+        }
         if (pos.required_) {
-          usage_ += " " + pos.value_name_;
+          usage_ += " " + value_name;
         } else {
-          usage_ += " [" + pos.value_name_ + "]";
+          usage_ += " [" + value_name + "]";
         }
       }
     }
@@ -96,7 +98,7 @@ namespace cap {
       // Use app name + subcommand name as program name.
       std::string program_name = app_name_ + "-" + name_;
       if (colored_help_) {
-        short_help_ += DECORATE(program_name, PROGRAM_NAME_COLOR);
+        short_help_ += detail::decorate(program_name, detail::kProgramNameColor);
       } else {
         short_help_ += program_name;
       }
@@ -106,7 +108,7 @@ namespace cap {
       if (!description_.empty()) {
         short_help_ += "\n" + wrap_text(description_, 0, sub_parser_.term_width_);
         // If short description was not set, use long description instead.
-      } else {
+      } else if (!long_description_.empty()) {
         short_help_ += "\n" + wrap_text(long_description_, 0, sub_parser_.term_width_);
       }
 
@@ -116,17 +118,18 @@ namespace cap {
       }
       // Show subcommand usage.
       if (colored_help_) {
-        short_help_ +=
-            DECORATE(std::string("\n\nUSAGE:\n    "), HELP_TYPE_COLOR) + wrap_text(usage_, 4, sub_parser_.term_width_);
+        short_help_ += detail::decorate("\n\nUSAGE:\n    ", detail::kHelpTypeColor)
+            + wrap_text(usage_, 4, sub_parser_.term_width_);
       } else {
         short_help_ += "\n\nUSAGE:\n    " + wrap_text(usage_, 4, sub_parser_.term_width_);
       }
 
       if (!aliases_.empty()) {
+        std::string alias_text = wrap_text(join(aliases_, ", "), 4, sub_parser_.term_width_);
         if (colored_help_) {
-          short_help_ += DECORATE(std::string("\n\nALIASES:\n    "), HELP_TYPE_COLOR) + join(aliases_, ", ");
+          short_help_ += detail::decorate("\n\nALIASES:\n    ", detail::kHelpTypeColor) + alias_text;
         } else {
-          short_help_ += "\n\nALIASES:\n    " + join(aliases_, ", ");
+          short_help_ += "\n\nALIASES:\n    " + alias_text;
         }
       }
 
@@ -135,7 +138,7 @@ namespace cap {
       // Show subcommand examples
       if (!examples_.empty()) {
         if (colored_help_) {
-          short_help_ += DECORATE(std::string("\n\nEXAMPLES:\n    "), HELP_TYPE_COLOR)
+          short_help_ += detail::decorate("\n\nEXAMPLES:\n    ", detail::kHelpTypeColor)
               + wrap_text(examples_, 4, sub_parser_.term_width_);
         } else {
           short_help_ += "\n\nEXAMPLES:\n    " + wrap_text(examples_, 4, sub_parser_.term_width_);
@@ -151,7 +154,7 @@ namespace cap {
       // Use app name + subcommand name as program name.
       std::string program_name = app_name_ + "-" + name_;
       if (colored_help_) {
-        long_help_ += DECORATE(program_name, PROGRAM_NAME_COLOR);
+        long_help_ += detail::decorate(program_name, detail::kProgramNameColor);
       } else {
         long_help_ += program_name;
       }
@@ -159,8 +162,8 @@ namespace cap {
       // Add subcommand description, this text describes what this subcommand is for.
       if (!long_description_.empty()) {
         long_help_ += "\n" + wrap_text(long_description_, 0, sub_parser_.term_width_);
-        // If short description was not set, use long description instead.
-      } else {
+        // If long description was not set, use short description instead.
+      } else if (!description_.empty()) {
         long_help_ += "\n" + wrap_text(description_, 0, sub_parser_.term_width_);
       }
 
@@ -169,17 +172,18 @@ namespace cap {
       }
       // Show subcommand usage.
       if (colored_help_) {
-        long_help_ +=
-            DECORATE(std::string("\n\nUSAGE:\n    "), HELP_TYPE_COLOR) + wrap_text(usage_, 4, sub_parser_.term_width_);
+        long_help_ += detail::decorate("\n\nUSAGE:\n    ", detail::kHelpTypeColor)
+            + wrap_text(usage_, 4, sub_parser_.term_width_);
       } else {
         long_help_ += "\n\nUSAGE:\n    " + wrap_text(usage_, 4, sub_parser_.term_width_);
       }
 
       if (!aliases_.empty()) {
+        std::string alias_text = wrap_text(join(aliases_, ", "), 4, sub_parser_.term_width_);
         if (colored_help_) {
-          long_help_ += DECORATE(std::string("\n\nALIASES:\n    "), HELP_TYPE_COLOR) + join(aliases_, ", ");
+          long_help_ += detail::decorate("\n\nALIASES:\n    ", detail::kHelpTypeColor) + alias_text;
         } else {
-          long_help_ += "\n\nALIASES:\n    " + join(aliases_, ", ");
+          long_help_ += "\n\nALIASES:\n    " + alias_text;
         }
       }
 
@@ -188,7 +192,7 @@ namespace cap {
       // Show subcommand examples
       if (!examples_.empty()) {
         if (colored_help_) {
-          long_help_ += DECORATE(std::string("\n\nEXAMPLES:\n    "), HELP_TYPE_COLOR)
+          long_help_ += detail::decorate("\n\nEXAMPLES:\n    ", detail::kHelpTypeColor)
               + wrap_text(examples_, 4, sub_parser_.term_width_);
         } else {
           long_help_ += "\n\nEXAMPLES:\n    " + wrap_text(examples_, 4, sub_parser_.term_width_);
@@ -198,15 +202,15 @@ namespace cap {
       long_help_ += "\n";
     }
 
-    // Detects if subcommand help/helpshort or -h/--help is used.
+    // Detects if subcommand -h/--help is used.
     void check_for_help(const arg_matches &matches) {
       if (matches.is_present("help")) {
         if (matches["help"].is_long()) {
           print_long_help();
-          exit(0);
+          std::exit(0);
         } else {
           print_help();
-          exit(0);
+          std::exit(0);
         }
       }
     }
@@ -420,12 +424,13 @@ namespace cap {
       }
     }
 
-    // Returns the long help of a specific subcommand as string.
+    // Returns the short help of a specific subcommand as string.
     std::string subcommand_help(const std::string &sub_name) {
       auto it = find_subcommand(sub_name);
       if (it == subcommands_.end()) {
         panic(subcommand_not_defined(sub_name));
       }
+      pass_global_settings(it);
       return it->help();
     }
 
@@ -435,6 +440,7 @@ namespace cap {
       if (it == subcommands_.end()) {
         panic(subcommand_not_defined(sub_name));
       }
+      pass_global_settings(it);
       return it->long_help();
     }
 
@@ -444,6 +450,7 @@ namespace cap {
       if (it == subcommands_.end()) {
         panic(subcommand_not_defined(sub_name));
       }
+      pass_global_settings(it);
       it->print_help();
     }
 
@@ -453,6 +460,7 @@ namespace cap {
       if (it == subcommands_.end()) {
         panic(subcommand_not_defined(sub_name));
       }
+      pass_global_settings(it);
       it->print_long_help();
     }
 
@@ -505,8 +513,8 @@ namespace cap {
       }
       std::string line = "\n" + std::string(align, ' ');
       if (colored) {
-        line += DECORATE(std::string("aliases: "), REGULAR_ARGUMENT_COLOR)
-            + DECORATE(join(sub.aliases_, ", "), REGULAR_ARGUMENT_COLOR);
+        line += detail::decorate("aliases: ", detail::kRegularArgumentColor)
+            + detail::decorate(join(sub.aliases_, ", "), detail::kRegularArgumentColor);
       } else {
         line += "aliases: " + join(sub.aliases_, ", ");
       }
@@ -627,10 +635,10 @@ namespace cap {
       if (app_parser_.capture_version_flag_ && matches.is_present("version")) {
         if (matches["version"].is_long()) {
           print_long_version();
-          exit(0);
+          std::exit(0);
         } else {
           print_short_version();
-          exit(0);
+          std::exit(0);
         }
       }
     }
@@ -639,16 +647,16 @@ namespace cap {
       if (app_parser_.capture_help_flag_ && matches.is_present("help")) {
         if (matches["help"].is_long()) {
           print_long_help();
-          exit(0);
+          std::exit(0);
         } else {
           print_help();
-          exit(0);
+          std::exit(0);
         }
       }
     }
 
     void create_usage() {
-      usage_ = binary_name_;
+      usage_ = binary_name_.empty() ? name_ : binary_name_;
 
       if (!subcommands_.empty()) {
         if (subcommand_required_) {
@@ -658,17 +666,15 @@ namespace cap {
         }
       }
 
-      if (!app_parser_.flags_.empty()) {
+      if (app_parser_.statistics_.show_flags) {
         usage_ += " [FLAGS]";
       }
 
-      if (!app_parser_.options_.empty()) {
-        size_t count = 0;
+      if (app_parser_.statistics_.show_options) {
         for (const auto &opt : app_parser_.statistics_.required_options) {
           usage_ += " " + opt;
-          count++;
         }
-        if (count < app_parser_.options_.size()) {
+        if (app_parser_.statistics_.show_optional_options) {
           usage_ += " [OPTIONS]";
         }
       }
@@ -695,9 +701,9 @@ namespace cap {
       }
 
       std::string name_and_version;
-      // Use binary name as real program name.
+      // Use app name as program name.
       if (colored_help_) {
-        name_and_version += DECORATE(name_, PROGRAM_NAME_COLOR);
+        name_and_version += detail::decorate(name_, detail::kProgramNameColor);
       } else {
         name_and_version += name_;
       }
@@ -729,8 +735,8 @@ namespace cap {
       }
       // Show program usage.
       if (colored_help_) {
-        short_help_ +=
-            DECORATE(std::string("\n\nUSAGE:\n    "), HELP_TYPE_COLOR) + wrap_text(usage_, 4, app_parser_.term_width_);
+        short_help_ += detail::decorate("\n\nUSAGE:\n    ", detail::kHelpTypeColor)
+            + wrap_text(usage_, 4, app_parser_.term_width_);
       } else {
         short_help_ += "\n\nUSAGE:\n    " + wrap_text(usage_, 4, app_parser_.term_width_);
       }
@@ -740,7 +746,7 @@ namespace cap {
       // Show subcommands help
       if (!subcommands_.empty() && subcommands_not_all_hidden_) {
         if (colored_help_) {
-          short_help_ += DECORATE(std::string("\n\nSUBCOMMANDS:"), HELP_TYPE_COLOR);
+          short_help_ += detail::decorate("\n\nSUBCOMMANDS:", detail::kHelpTypeColor);
         } else {
           short_help_ += "\n\nSUBCOMMANDS:";
         }
@@ -766,7 +772,7 @@ namespace cap {
 
           short_help_ += "\n    ";
           if (colored_help_) {
-            short_help_ += DECORATE(sub.name_, REGULAR_ARGUMENT_COLOR);
+            short_help_ += detail::decorate(sub.name_, detail::kRegularArgumentColor);
           } else {
             short_help_ += sub.name_;
           }
@@ -788,7 +794,7 @@ namespace cap {
 
       if (!examples_.empty()) {
         if (colored_help_) {
-          short_help_ += DECORATE(std::string("\n\nEXAMPLES:\n    "), HELP_TYPE_COLOR)
+          short_help_ += detail::decorate("\n\nEXAMPLES:\n    ", detail::kHelpTypeColor)
               + wrap_text(examples_, 4, app_parser_.term_width_);
         } else {
           short_help_ += "\n\nEXAMPLES:\n    " + wrap_text(examples_, 4, app_parser_.term_width_);
@@ -814,7 +820,7 @@ namespace cap {
       std::string name_and_version;
       // Use app name as program name.
       if (colored_help_) {
-        name_and_version += DECORATE(name_, PROGRAM_NAME_COLOR);
+        name_and_version += detail::decorate(name_, detail::kProgramNameColor);
       } else {
         name_and_version += name_;
       }
@@ -856,8 +862,8 @@ namespace cap {
       }
       // Show program usage.
       if (colored_help_) {
-        long_help_ +=
-            DECORATE(std::string("\n\nUSAGE:\n    "), HELP_TYPE_COLOR) + wrap_text(usage_, 4, app_parser_.term_width_);
+        long_help_ += detail::decorate("\n\nUSAGE:\n    ", detail::kHelpTypeColor)
+            + wrap_text(usage_, 4, app_parser_.term_width_);
       } else {
         long_help_ += "\n\nUSAGE:\n    " + wrap_text(usage_, 4, app_parser_.term_width_);
       }
@@ -867,7 +873,7 @@ namespace cap {
       // Show subcommands help
       if (!subcommands_.empty() && subcommands_not_all_hidden_) {
         if (colored_help_) {
-          long_help_ += DECORATE(std::string("\n\nSUBCOMMANDS:"), HELP_TYPE_COLOR);
+          long_help_ += detail::decorate("\n\nSUBCOMMANDS:", detail::kHelpTypeColor);
         } else {
           long_help_ += "\n\nSUBCOMMANDS:";
         }
@@ -894,7 +900,7 @@ namespace cap {
           long_help_ += first_subcommand ? "\n    " : "\n\n    ";
           first_subcommand = false;
           if (colored_help_) {
-            long_help_ += DECORATE(sub.name_, REGULAR_ARGUMENT_COLOR);
+            long_help_ += detail::decorate(sub.name_, detail::kRegularArgumentColor);
           } else {
             long_help_ += sub.name_;
           }
@@ -918,7 +924,7 @@ namespace cap {
 
       if (!examples_.empty()) {
         if (colored_help_) {
-          long_help_ += DECORATE(std::string("\n\nEXAMPLES:\n    "), HELP_TYPE_COLOR)
+          long_help_ += detail::decorate("\n\nEXAMPLES:\n    ", detail::kHelpTypeColor)
               + wrap_text(examples_, 4, app_parser_.term_width_);
         } else {
           long_help_ += "\n\nEXAMPLES:\n    " + wrap_text(examples_, 4, app_parser_.term_width_);
@@ -933,7 +939,7 @@ namespace cap {
       long_help_ += "\n";
     }
 
-    // Detects if subcommand help/helpshort/version or -h/--help/-V/--version is used.
+    // Detects if -h/--help/-V/--version is used.
     inline void capture_help_and_version(const arg_matches &matches) {
       capture_version(matches);
       capture_help(matches);
@@ -950,13 +956,17 @@ namespace cap {
       // required-argument rules still fire as cap exceptions, instead of letting
       // at(0) below throw a non-cap std::out_of_range.
       if (num_of_args == 0) {
-        return app_parser_.parse(all_arg_names_);
+        arg_matches app_matches = app_parser_.parse(all_arg_names_);
+        if (subcommand_required_) {
+          panic(subcommand_required_but_not_provided());
+        }
+        return app_matches;
       }
 
       // The first argument is the path of this program.
       binary_path_ = app_parser_.args_->at(app_parser_.idx_++);
 #ifdef _WIN32
-      binary_name_ = filename(binary_path_, '\\');
+      binary_name_ = filename(binary_path_, "\\/");
 #else
       binary_name_ = filename(binary_path_, '/');
 #endif
@@ -965,57 +975,54 @@ namespace cap {
         name_ = binary_name_;
       }
 
-      if (num_of_args > 1) {
-        // Let the app parser consume leading tokens (including global args) until it either finishes or detects a
-        // subcommand token. The subcommand may therefore be preceded by global flags/options, e.g. `app -v sub`.
-        app_parser_.subcommand_names_ = &subcommand_names_;
-        arg_matches app_matches = app_parser_.parse(all_arg_names_);
+      // Let the app parser consume leading tokens (including global args) until it either finishes or detects a
+      // subcommand token. The subcommand may therefore be preceded by global flags/options, e.g. `app -v sub`.
+      app_parser_.subcommand_names_ = num_of_args > 1 ? &subcommand_names_ : nullptr;
+      arg_matches app_matches = app_parser_.parse(all_arg_names_);
 
-        // Help/version requested before any subcommand.
-        capture_help_and_version(app_matches);
+      // Help/version requested before any subcommand.
+      capture_help_and_version(app_matches);
 
-        if (!app_parser_.pending_subcommand_.empty()) {
-          auto it = find_subcommand(app_parser_.pending_subcommand_);
-          // Propagate global arguments from app to subcommand.
-          propagate_global_args(it);
-          pass_global_settings(it);
+      if (!app_parser_.pending_subcommand_.empty()) {
+        auto it = find_subcommand(app_parser_.pending_subcommand_);
+        // Propagate global arguments from app to subcommand.
+        propagate_global_args(it);
+        pass_global_settings(it);
 
-          // Hand off the remaining tokens to the subcommand parser; idx_ already points past the subcommand name.
-          it->sub_parser_.args_ = app_parser_.args_;
-          it->sub_parser_.idx_ = app_parser_.idx_;
+        // Hand off the remaining tokens to the subcommand parser; idx_ already points past the subcommand name.
+        it->sub_parser_.args_ = app_parser_.args_;
+        it->sub_parser_.idx_ = app_parser_.idx_;
 
-          arg_matches matches = it->sub_parser_.parse(all_arg_names_);
-          matches.subcommand_ = it->name_;
-
-          merge_global_args(app_matches, &matches);
-
-          // Reconcile app-level args across the subcommand boundary: carry non-global app args
-          // provided before the subcommand into the result, fold in app-level option defaults, then
-          // enforce the app parser's present-rules against the fully reconciled matches.
-          std::unordered_set<std::string> global_names;
-          for (const auto &g : global_args_) {
-            global_names.insert(g.name);
-          }
-          app_parser_.carry_app_args_into(&matches, global_names);
-          app_parser_.append_default_options_into(&matches);
-          app_parser_.reconcile_present_rules(matches);
-
-          if (it->sub_parser_.capture_help_flag_) {
-            it->check_for_help(matches);
-          }
-          return matches;
+        // Defer rule checks and default insertion until after help handling and global merge so
+        // `prog sub --help` succeeds even when the parent app has required options, and so
+        // cross-boundary conflicts/requirements see globals placed on either side of the subcommand.
+        arg_matches matches = it->sub_parser_.parse(all_arg_names_, true);
+        if (it->sub_parser_.capture_help_flag_) {
+          it->check_for_help(matches);
         }
+        matches.subcommand_ = it->name_;
 
-        if (subcommand_required_) {
-          panic(subcommand_required_but_not_provided());
+        merge_global_args(app_matches, &matches);
+
+        // Carry non-global app args provided before the subcommand into the result, evaluate both
+        // parsers' present-rules against the fully reconciled matches, then fold in defaults.
+        std::unordered_set<std::string> global_names;
+        for (const auto &g : global_args_) {
+          global_names.insert(g.name);
         }
-
-        return app_matches;
+        app_parser_.carry_app_args_into(&matches, global_names);
+        it->sub_parser_.reconcile_present_rules(matches);
+        app_parser_.reconcile_present_rules(matches);
+        it->sub_parser_.append_default_options_into(&matches);
+        app_parser_.append_default_options_into(&matches);
+        return matches;
       }
 
-      arg_matches matches = app_parser_.parse(all_arg_names_);
-      capture_help_and_version(matches);
-      return matches;
+      if (subcommand_required_) {
+        panic(subcommand_required_but_not_provided());
+      }
+
+      return app_matches;
     }
 
     // The author of this program
@@ -1105,25 +1112,27 @@ namespace cap {
       app_.name_ = name;
     }
 
-    // Converts the `app_builder` into `app` implicitly.
-    operator app &&() {
-      add_help_and_version();
-      for (const auto &sub : app_.subcommands_) {
-        app_.subcommand_names_.insert(sub.name_);
-        app_.subcommand_names_.insert(sub.aliases_.begin(), sub.aliases_.end());
+    // Converts the `app_builder` into `app` implicitly without consuming the builder,
+    // so a saved `app_builder` can be converted more than once.
+    operator app() const {
+      app out = app_;
+      add_help_and_version(&out);
+      for (const auto &sub : out.subcommands_) {
+        out.subcommand_names_.insert(sub.name_);
+        out.subcommand_names_.insert(sub.aliases_.begin(), sub.aliases_.end());
       }
 #ifdef CAP_ENABLE_DEBUG
-      app_.app_parser_.do_verify();
-      verify_subcommands();
-      app_.all_arg_names_ = std::make_shared<std::unordered_set<std::string>>();
-      app_.all_arg_names_->insert(app_.app_parser_.existing_arg_names_.begin(),
-                                  app_.app_parser_.existing_arg_names_.end());
-      for (const auto &sub : app_.subcommands_) {
-        app_.all_arg_names_->insert(sub.sub_parser_.existing_arg_names_.begin(),
-                                    sub.sub_parser_.existing_arg_names_.end());
+      out.app_parser_.do_verify();
+      verify_subcommands(&out);
+      out.all_arg_names_ = std::make_shared<std::unordered_set<std::string>>();
+      out.all_arg_names_->insert(out.app_parser_.existing_arg_names_.begin(),
+                                 out.app_parser_.existing_arg_names_.end());
+      for (const auto &sub : out.subcommands_) {
+        out.all_arg_names_->insert(sub.sub_parser_.existing_arg_names_.begin(),
+                                   sub.sub_parser_.existing_arg_names_.end());
       }
 #endif
-      return std::move(app_);
+      return out;
     }
 
     // Sets the author for this program.
@@ -1132,35 +1141,31 @@ namespace cap {
       return *this;
     }
 
-    // Sets the short description for this program, this description will get displayed when flag `-h` or subcommand
-    // `helpshort` is used.
+    // Sets the short description for this program, this description will get displayed when flag `-h` is used.
     inline app_builder &description(const std::string &desc) {
       app_.description_ = desc;
       return *this;
     }
 
-    // Sets the long description for this program, this description will get displayed when flag `--help` or subcommand
-    // `help` is used.
+    // Sets the long description for this program, this description will get displayed when flag `--help` is used.
     inline app_builder &long_description(const std::string &desc) {
       app_.long_description_ = desc;
       return *this;
     }
 
-    // Sets the copyright for this program, the copyright will get displayed when flag `--help` or subcommand `help` is
-    // used.
+    // Sets the copyright for this program, the copyright will get displayed when flag `--help` is used.
     inline app_builder &copyright(const std::string &notice) {
       app_.copyright_ = notice;
       return *this;
     }
 
-    // Sets the contact information for this program, the information will get displayed when flag `--help` or
-    // subcommand `help` is used.
+    // Sets the contact information for this program, the information will get displayed when flag `--help` is used.
     inline app_builder &contact_info(const std::string &info) {
       app_.contact_info_ = info;
       return *this;
     }
 
-    // Sets the short version number for this program, for example "1.2.3". This will get displayed when flag `-v` is
+    // Sets the short version number for this program, for example "1.2.3". This will get displayed when flag `-V` is
     // used.
     inline app_builder &version(const std::string &version) {
       app_.version_ = version;
@@ -1174,8 +1179,7 @@ namespace cap {
       return *this;
     }
 
-    // Sets a custom usage string for this program. This usage string will get displayed when flag `-h/--help` or
-    // subcommand `helpshort/help` is used.
+    // Sets a custom usage string for this program. This usage string will get displayed when flag `-h/--help` is used.
     // Note:
     // 1. If the custom usage string is not empty, cap will NOT automatically generate usage for the program.
     inline app_builder &custom_usage(const std::string &usage) {
@@ -1183,8 +1187,7 @@ namespace cap {
       return *this;
     }
 
-    // Sets a custom concise help string for this program. This help string will get displayed when flag `-h` or
-    // subcommand `helpshort` is used.
+    // Sets a custom concise help string for this program. This help string will get displayed when flag `-h` is used.
     // Note:
     // 1. If the custom help string is not empty, cap will NOT automatically generate short help for the program.
     inline app_builder &custom_short_help(const std::string &msg) {
@@ -1192,8 +1195,8 @@ namespace cap {
       return *this;
     }
 
-    // Sets a custom detailed help text for this program. This help string will get displayed when flag `--help` or
-    // subcommand `help` is used.
+    // Sets a custom detailed help text for this program. This help string will get displayed when flag `--help` is
+    // used.
     // Note:
     // 1. If the custom help text is not empty, cap will NOT automatically generate long help for the program.
     inline app_builder &custom_long_help(const std::string &text) {
@@ -1215,7 +1218,7 @@ namespace cap {
 
     // If sets to `true`, the help text will show colors.
     // Note:
-    // 1. This setting won't take effect if the custom help text if used.
+    // 1. This setting won't take effect if the custom help text is used.
     inline app_builder &colored_help(bool use_color = true) {
       app_.colored_help_ = use_color;
       return *this;
@@ -1229,11 +1232,11 @@ namespace cap {
       return *this;
     }
 
-    // If sets to `true`, cap will not capture `help/helpshort` subcommand or `-h/--help` flag, you should define what
-    // happens in your program if these arguments were used.
+    // If sets to `true`, cap will not capture `-h/--help` flag, you should define what happens in your program if
+    // these arguments were used.
     // Note:
-    // 1. The capture behaviour is: when parsing arguments, if cap encountered subcommand `help/helpshort` or flag
-    // `-h/--help`, it will stop parsing, print help messages and then exit the program.
+    // 1. The capture behaviour is: when parsing arguments, if cap encountered flag `-h/--help`, it will stop parsing,
+    // print help messages and then exit the program.
     inline app_builder &disable_help_capture(bool no_capture = true) {
       app_.app_parser_.capture_help_flag_ = !no_capture;
       return *this;
@@ -1259,7 +1262,7 @@ namespace cap {
     }
 
     // Sets the examples text. The examples text is meant to demonstrate how to use this program, it will get displayed
-    // when flag `-h/--help` or subcommand `help/helpshort` is used.
+    // when flag `-h/--help` is used.
     inline app_builder &examples(const std::string &app_examples) {
       app_.examples_ = app_examples;
       return *this;
@@ -1305,8 +1308,8 @@ namespace cap {
     // Adds a subcommand for the program.
     app_builder &add_subcommand(const subcommand &sub) {
       subcommand_assert(sub);
-      app_.max_subcommand_name_length_ = (std::max) (app_.max_subcommand_name_length_, sub.name_.size());
       if (!sub.is_hidden) {
+        app_.max_subcommand_name_length_ = (std::max) (app_.max_subcommand_name_length_, sub.name_.size());
         app_.subcommands_not_all_hidden_ = true;
       }
       app_.subcommands_.push_back(sub);
@@ -1326,26 +1329,28 @@ namespace cap {
     }
 
    private:
-    void add_help_flag() {
+    static void add_help_flag(app *target) {
       flag help_flag = flag::build("help").arg_short('h').arg_long("help").help("Prints help information").global();
-      app_.global_args_.push_back(global_args{"help", arg_type::FLAG});
-      app_.app_parser_.add_flag(help_flag);
+      target->global_args_.push_back(global_args{"help", arg_type::FLAG});
+      target->app_parser_.add_flag(help_flag);
     }
 
-    void add_version_flag() {
+    static void add_version_flag(app *target) {
       flag version_flag = flag::build("version").arg_short('V').arg_long("version").help("Prints version information");
-      app_.app_parser_.add_flag(version_flag);
+      target->app_parser_.add_flag(version_flag);
     }
 
-    inline bool app_already_has_flag(const std::string &flag_name, char sht, const std::string &lng) {
-      return app_.app_parser_.existing_arg_names_.find(flag_name) != app_.app_parser_.existing_arg_names_.end()
-          || app_.app_parser_.existing_arg_shorts_.find(sht) != app_.app_parser_.existing_arg_shorts_.end()
-          || app_.app_parser_.existing_arg_longs_.find(lng) != app_.app_parser_.existing_arg_longs_.end();
+    static inline bool app_already_has_flag(const app &target, const std::string &flag_name, char sht,
+                                            const std::string &lng) {
+      return target.app_parser_.existing_arg_names_.find(flag_name) != target.app_parser_.existing_arg_names_.end()
+          || target.app_parser_.existing_arg_shorts_.find(sht) != target.app_parser_.existing_arg_shorts_.end()
+          || target.app_parser_.existing_arg_longs_.find(lng) != target.app_parser_.existing_arg_longs_.end();
     }
 
-    inline bool sub_already_has_flag(const std::string &flag_name, char sht, const std::string &lng) {
+    static inline bool sub_already_has_flag(const app &target, const std::string &flag_name, char sht,
+                                            const std::string &lng) {
       return std::any_of(
-          app_.subcommands_.begin(), app_.subcommands_.end(), [&flag_name, &sht, &lng](const subcommand &sub) {
+          target.subcommands_.begin(), target.subcommands_.end(), [&flag_name, &sht, &lng](const subcommand &sub) {
             return sub.sub_parser_.existing_arg_names_.find(flag_name) != sub.sub_parser_.existing_arg_names_.end()
                 || sub.sub_parser_.existing_arg_shorts_.find(sht) != sub.sub_parser_.existing_arg_shorts_.end()
                 || sub.sub_parser_.existing_arg_longs_.find(lng) != sub.sub_parser_.existing_arg_longs_.end();
@@ -1356,33 +1361,34 @@ namespace cap {
     // duplicated and does not get its -h/-V hijacked by cap's auto-capture) runs in both debug and
     // release builds: the existing_arg_* sets it reads are populated in both. Only subcommand_assert
     // below differs by build mode.
-    void add_help_and_version() {
-      bool no_help_flag_ =
-          app_.no_help_flag_ || app_already_has_flag("help", 'h', "help") || sub_already_has_flag("help", 'h', "help");
-      app_.app_parser_.capture_help_flag_ = app_.app_parser_.capture_help_flag_ && !no_help_flag_;
-      if (no_help_flag_) {
-        if (!app_.no_help_flag_) {
+    static void add_help_and_version(app *target) {
+      bool no_help_flag = target->no_help_flag_ || app_already_has_flag(*target, "help", 'h', "help")
+          || sub_already_has_flag(*target, "help", 'h', "help");
+      target->app_parser_.capture_help_flag_ = target->app_parser_.capture_help_flag_ && !no_help_flag;
+      if (no_help_flag) {
+        if (!target->no_help_flag_) {
           warning(
               "will not generate help flag because it is already defined, "
-              "you should call `no_help_flag` implicitly");
-          app_.no_help_flag_ = no_help_flag_;
+              "you should call `no_help_flag` explicitly");
+          target->no_help_flag_ = no_help_flag;
         }
       } else {
-        add_help_flag();
+        add_help_flag(target);
       }
 
-      bool version_not_set = app_.version_.empty() && app_.long_version_.empty();
-      bool no_version_flag_ = app_.no_version_flag_ || app_already_has_flag("version", 'V', "version");
-      app_.app_parser_.capture_version_flag_ = app_.app_parser_.capture_version_flag_ && !no_version_flag_;
-      if (no_version_flag_) {
-        if (!app_.no_version_flag_ && !version_not_set) {
+      bool version_not_set = target->version_.empty() && target->long_version_.empty();
+      bool no_version_flag =
+          target->no_version_flag_ || version_not_set || app_already_has_flag(*target, "version", 'V', "version");
+      target->app_parser_.capture_version_flag_ = target->app_parser_.capture_version_flag_ && !no_version_flag;
+      if (no_version_flag) {
+        if (!target->no_version_flag_ && !version_not_set) {
           warning(
               "will not generate version flag because it is already defined, you should call `no_version_flag` "
-              "implicitly");
+              "explicitly");
         }
-        app_.no_version_flag_ = no_version_flag_;
+        target->no_version_flag_ = no_version_flag;
       } else {
-        add_version_flag();
+        add_version_flag(target);
       }
     }
 
@@ -1406,7 +1412,7 @@ namespace cap {
     }
 
     template<class Iter>
-    void check_global_arg(const Iter &it, const subcommand &sub) {
+    static void check_global_arg(const Iter &it, const subcommand &sub) {
       // Check if the name of a global argument already exists in this subcommand.
       if (sub.sub_parser_.existing_arg_names_.find(it->name_) != sub.sub_parser_.existing_arg_names_.end()) {
         panic(argument_name_already_exists(it->name_));
@@ -1430,23 +1436,27 @@ namespace cap {
       }
     }
 
-    void verify_subcommands() {
-      for (auto sub : app_.subcommands_) {
-        for (const auto &arg : app_.global_args_) {
-          // The existence of global arguments are already confirmed, just erase them.
-          sub.sub_parser_.args_with_present_rules_.erase(arg.name);
-
+    static void verify_subcommands(app *target) {
+      for (auto &sub : target->subcommands_) {
+        for (const auto &arg : target->global_args_) {
+          // Check global option default constraint before erasing the global reference from the subcommand.
           if (arg.argument_type == arg_type::FLAG) {
-            const auto it = app_.app_parser_.find_flag(arg.name);
-            if (it != app_.app_parser_.flags_.end()) {
+            const auto it = target->app_parser_.find_flag(arg.name);
+            if (it != target->app_parser_.flags_.end()) {
               check_global_arg(it, sub);
             }
           } else if (arg.argument_type == arg_type::OPTION) {
-            const auto it = app_.app_parser_.find_option(arg.name);
-            if (it != app_.app_parser_.options_.end()) {
+            const auto it = target->app_parser_.find_option(arg.name);
+            if (it != target->app_parser_.options_.end()) {
               check_global_arg(it, sub);
+              const auto ref_it = sub.sub_parser_.args_with_present_rules_.find(arg.name);
+              if (ref_it != sub.sub_parser_.args_with_present_rules_.end() && it->has_default_) {
+                panic(argument_cannot_have_default_value(arg.name, ref_it->second));
+              }
             }
           }
+          // The existence of global arguments are already confirmed, just erase them.
+          sub.sub_parser_.args_with_present_rules_.erase(arg.name);
         }
         sub.sub_parser_.do_verify();
       }

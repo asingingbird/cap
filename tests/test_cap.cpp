@@ -1924,3 +1924,288 @@ TEST_CASE("subcommand help accessor rejects an unknown name", "build") {
       subcommand::build("convert").alias("conv").description("Convert units."));
   SHOULD_THROW_EXCEPTION(app_.subcommand_help("nope"), subcommand_not_defined("nope"));
 }
+
+TEST_CASE("subcommand_required is enforced for 0 and 1 token invocations", "parse") {
+  auto make = []() -> app {
+    return app::build("tool").version("1.0.0").subcommand_required().add_subcommand(subcommand::build("run"));
+  };
+
+  SHOULD_THROW_EXCEPTION({ make().parse_list({"tool"}); }, subcommand_required_but_not_provided());
+  SHOULD_THROW_EXCEPTION({ make().parse_list({}); }, subcommand_required_but_not_provided());
+  SHOULD_THROW_EXCEPTION({ make().parse_string(""); }, subcommand_required_but_not_provided());
+}
+
+TEST_CASE("cross-boundary rules involving global arguments", "parse") {
+  SECTION("subcommand conflict_with global catches global before subcommand") {
+    app app_ = app::build("prog")
+                   .version("1.0.0")
+                   .add_flag(flag::build("global_f").arg_short('g').global())
+                   .add_subcommand(subcommand::build("sub").add_flag(
+                       flag::build("local_x").arg_short('x').conflict_with("global_f")));
+    SHOULD_THROW_EXCEPTION({ app_.parse_list({"prog", "-g", "sub", "-x"}); }, arguments_conflict("-g", "-x"));
+  }
+
+  SECTION("subcommand requires_arg global is satisfied by global before subcommand") {
+    app app_ = app::build("prog")
+                   .version("1.0.0")
+                   .add_flag(flag::build("global_f").arg_short('g').global())
+                   .add_subcommand(subcommand::build("sub").add_flag(
+                       flag::build("local_x").arg_short('x').requires_arg("global_f")));
+    SHOULD_NOT_THROW({
+      arg_matches m = app_.parse_list({"prog", "-g", "sub", "-x"});
+      REQUIRE(m.is_present("global_f"));
+      REQUIRE(m.is_present("local_x"));
+    });
+  }
+
+  SECTION("subcommand required_unless global is satisfied by global before subcommand") {
+    app app_ = app::build("prog")
+                   .version("1.0.0")
+                   .add_flag(flag::build("global_f").arg_short('g').global())
+                   .add_subcommand(subcommand::build("sub").add_flag(
+                       flag::build("local_x").arg_short('x').required_unless("global_f")));
+    SHOULD_NOT_THROW({ app_.parse_list({"prog", "-g", "sub"}); });
+    SHOULD_THROW_EXCEPTION({ app_.parse_list({"prog", "sub"}); }, argument_required_but_not_provided("-x"));
+  }
+
+  SECTION("two conflicting globals placed on opposite sides of subcommand fail") {
+    app app_ = app::build("prog")
+                   .version("1.0.0")
+                   .add_flag(flag::build("g1").arg_short('a').global().conflict_with("g2"))
+                   .add_flag(flag::build("g2").arg_short('b').global())
+                   .add_subcommand(subcommand::build("sub"));
+    SHOULD_THROW_EXCEPTION({ app_.parse_list({"prog", "-b", "sub", "-a"}); }, arguments_conflict("-a", "-b"));
+  }
+
+  SECTION("subcommand rule referencing a defaulted global option is rejected in debug") {
+    SHOULD_THROW_EXCEPTION(
+        {
+          app app_ = app::build("prog")
+                         .version("1.0.0")
+                         .add_option(option::build("cfg").arg_short('c').default_value("a").global())
+                         .add_subcommand(
+                             subcommand::build("sub").add_flag(flag::build("x").arg_short('x').conflict_with("cfg")));
+        },
+        argument_cannot_have_default_value("cfg", "x"));
+  }
+}
+
+TEST_CASE("defaulted options preserve multiple and reversible flags without claiming CLI form", "parse") {
+  app app_ =
+      app::build("prog")
+          .version("1.0.0")
+          .add_option(option::build("tags").arg_short('t').arg_long("tag").multiple().default_value("default_tag"))
+          .add_option(
+              option::build("filt").arg_short('f').arg_long("filter").can_be_reversed().default_value("default_f"));
+  arg_matches m = app_.parse_list({"prog"});
+  REQUIRE(m.is_present("tags"));
+  REQUIRE(m.values_of("tags") == std::vector<std::string>{"default_tag"});
+  REQUIRE(m["tags"].as<std::vector<std::string>>() == std::vector<std::string>{"default_tag"});
+  REQUIRE_FALSE(m["tags"].is_short());
+  REQUIRE_FALSE(m["tags"].is_long());
+
+  REQUIRE(m.is_present("filt"));
+  REQUIRE_FALSE(m["filt"].is_reversed());
+  REQUIRE(m.reversed_of("filt") == std::vector<bool>{false});
+}
+
+TEST_CASE("empty string positional arguments are preserved", "parse") {
+  app app_ = app::build("prog").version("1.0.0").add_positional(positional::build("p").value_name("P"));
+
+  arg_matches m1 = app_.parse_list({"prog", "--", ""});
+  REQUIRE(m1.is_present("p"));
+  REQUIRE(m1.value_of("p").empty());
+
+  arg_matches m2 = app_.parse_list({"prog", ""});
+  REQUIRE(m2.is_present("p"));
+  REQUIRE(m2.value_of("p").empty());
+}
+
+TEST_CASE("bool and signed char conversions and unsigned non-numeric errors", "access") {
+  app app_ = app::build("prog")
+                 .version("1.0.0")
+                 .add_flag(flag::build("flag").arg_short('f'))
+                 .add_option(option::build("val").arg_short('v').value_name("V"))
+                 .add_option(option::build("list").arg_short('l').value_name("L").multiple());
+
+  arg_matches m_true = app_.parse_list({"prog", "-f", "-v", "TRUE", "-l", "1", "-l", "false"});
+  REQUIRE(m_true["flag"].as<bool>());
+  REQUIRE(m_true["val"].as<bool>());
+  REQUIRE(m_true["list"].as<std::vector<bool>>() == std::vector<bool>{true, false});
+
+  arg_matches m_false = app_.parse_list({"prog", "-v", "0"});
+  REQUIRE_FALSE(m_false["val"].as<bool>());
+
+  arg_matches m_bad_bool = app_.parse_list({"prog", "-v", "maybe"});
+  SHOULD_THROW_EXCEPTION(m_bad_bool["val"].as<bool>(), argument_illegal_cast("-v=maybe", "maybe", "bool"));
+
+  arg_matches m_i8 = app_.parse_list({"prog", "-v", "-128"});
+  REQUIRE(m_i8["val"].as<signed char>() == -128);
+
+  arg_matches m_i8_oob = app_.parse_list({"prog", "-v", "128"});
+  SHOULD_THROW_EXCEPTION(m_i8_oob["val"].as<signed char>(), argument_out_of_range("-v=128", "128", "signed char"));
+
+  arg_matches m_bad_uint = app_.parse_list({"prog", "-v", "-abc"});
+  SHOULD_THROW_EXCEPTION(m_bad_uint["val"].as<unsigned int>(),
+                         argument_illegal_cast("-v=-abc", "-abc", "unsigned int"));
+}
+
+TEST_CASE("cap_exception::who is const noexcept", "access") {
+  try {
+    app app_ = app::build("prog").version("1.0.0");
+    app_.parse_list({"prog", "--nope"});
+  } catch (const cap_exception &e) {
+    REQUIRE(std::string(e.who()) == "--nope");
+  }
+}
+
+TEST_CASE("default-constructed arg_matches fails cleanly under debug", "access") {
+  arg_matches empty;
+  SHOULD_THROW_EXCEPTION(empty.is_present("missing"), access_undefined_argument("missing"));
+}
+
+TEST_CASE("wrap_text edge cases", "common") {
+  SECTION("large margin does not emit bogus blank line") {
+    std::string w = wrap_text("first\nhello", 30, 60);
+    REQUIRE(w == "first\n" + std::string(30, ' ') + "hello");
+  }
+
+  SECTION("first line wraps at spaces inside the margin column") {
+    std::string w = wrap_text("a bcdefghijklmn", 6, 12);
+    REQUIRE(w == "a\n      bcdefg\n      hijklm\n      n");
+  }
+
+  SECTION("exact-width line followed by newline does not double-break") {
+    std::string w = wrap_text("abcd\nefgh", 4, 8);
+    REQUIRE(w == "abcd\n    efgh");
+  }
+}
+
+TEST_CASE("help formatting fixes", "build") {
+  SECTION("short-only flag has 4-space gap before help text") {
+    app app_ =
+        app::build("prog").no_help_flag().no_version_flag().add_flag(flag::build("a").arg_short('a').help("desc"));
+    REQUIRE(app_.help().find("    -a    desc") != std::string::npos);
+  }
+
+  SECTION("long-only flag and option have 4-space gap before help text") {
+    app app_ = app::build("prog")
+                   .no_help_flag()
+                   .no_version_flag()
+                   .add_flag(flag::build("alpha").arg_long("alpha").help("alpha flag"))
+                   .add_option(option::build("beta").arg_long("beta").value_name("B").help("beta opt"));
+    std::string h = app_.help();
+    REQUIRE(h.find("        --alpha    alpha flag") != std::string::npos);
+    REQUIRE(h.find("        --beta <B>    beta opt") != std::string::npos);
+  }
+
+  SECTION("calling help before parse uses app name in USAGE") {
+    app app_ = app::build("myapp").version("1.0");
+    REQUIRE(app_.help().find("USAGE:\n    myapp ") != std::string::npos);
+  }
+
+  SECTION("subcommand usage shows ellipsis for multiple positional and no blank line without descriptions") {
+    app app_ = app::build("prog").version("1.0").add_subcommand(
+        subcommand::build("cp").add_positional(positional::build("files").value_name("FILE").multiple()));
+    std::string sh = app_.subcommand_help("cp");
+    REQUIRE(sh.find("prog cp [FILE ...]") != std::string::npos);
+    REQUIRE(sh.find("prog-cp\n\n\nUSAGE:") == std::string::npos);
+  }
+
+  SECTION("hidden flags omit [FLAGS] from usage") {
+    app app_ =
+        app::build("prog").no_help_flag().no_version_flag().add_flag(flag::build("secret").arg_short('s').hide());
+    REQUIRE(app_.help().find("[FLAGS]") == std::string::npos);
+  }
+
+  SECTION("hidden subcommand does not skew visible subcommand alignment") {
+    app app_ = app::build("prog")
+                   .no_help_flag()
+                   .no_version_flag()
+                   .add_subcommand(subcommand::build("go").description("run"))
+                   .add_subcommand(subcommand::build("very_long_hidden_subcommand").hide());
+    REQUIRE(app_.help().find("    go    run") != std::string::npos);
+  }
+
+  SECTION("no version flag is auto-added when version is unset") {
+    app app_ = app::build("prog");
+    REQUIRE(app_.help().find("--version") == std::string::npos);
+  }
+
+  SECTION("colored help, sorting, before/after help, and custom help") {
+    app app_ = app::build("prog")
+                   .version("1.0")
+                   .colored_help()
+                   .sort_help_message()
+                   .before_help("HEADER")
+                   .after_help("FOOTER")
+                   .add_flag(flag::build("zeta").arg_short('z').help("last"))
+                   .add_flag(flag::build("alpha").arg_short('a').help("first"));
+    std::string h = app_.help();
+    REQUIRE(h.find("HEADER") == 0);
+    REQUIRE(h.find("FOOTER") != std::string::npos);
+    REQUIRE(h.find("\x1b[") != std::string::npos);
+    REQUIRE(h.find("-a") < h.find("-z"));
+
+    app custom = app::build("prog").custom_short_help("CUSTOM").custom_long_help("LONG").custom_usage("u");
+    REQUIRE(custom.help() == "CUSTOM");
+    REQUIRE(custom.long_help() == "LONG");
+  }
+}
+
+TEST_CASE("allow_hyphen_values checks full short cluster", "parse") {
+  app app_ = app::build("calc")
+                 .version("1.0.0")
+                 .add_flag(flag::build("verbose").arg_short('v'))
+                 .add_positional(positional::build("expr").value_name("EXPR").multiple().allow_hyphen_values());
+  arg_matches m = app_.parse_list({"calc", "-variance(1,2)", "-v"});
+  REQUIRE(m.is_present("verbose"));
+  REQUIRE(m.values_of("expr") == std::vector<std::string>{"-variance(1,2)"});
+}
+
+TEST_CASE("parse(argc, argv) and parse_string", "parse") {
+  app app_ = app::build("prog")
+                 .version("1.0.0")
+                 .add_flag(flag::build("verbose").arg_short('v'))
+                 .add_option(option::build("name").arg_long("name").value_name("N"));
+
+  const char *argv[] = {"prog", "-v", "--name", "alice"};
+  arg_matches m1 = app_.parse(4, argv);
+  REQUIRE(m1.is_present("verbose"));
+  REQUIRE(m1.value_of("name") == "alice");
+
+  arg_matches m2 = app_.parse_string("prog -v --name bob");
+  REQUIRE(m2.is_present("verbose"));
+  REQUIRE(m2.value_of("name") == "bob");
+}
+
+TEST_CASE("disable_help_capture and disable_version_capture", "parse") {
+  app app_ = app::build("prog").version("1.0.0").disable_help_capture().disable_version_capture();
+  arg_matches m = app_.parse_list({"prog", "--help", "--version"});
+  REQUIRE(m.is_present("help"));
+  REQUIRE(m.is_present("version"));
+}
+
+TEST_CASE("default_value must belong to possible_values in debug builds", "build") {
+  SHOULD_THROW_EXCEPTION(
+      {
+        app app_ = app::build("prog").add_option(
+            option::build("mode").arg_long("mode").possible_values({"fast", "slow"}).default_value("turbo"));
+      },
+      default_value_not_in_possible_values("mode", "turbo", "fast, slow"));
+}
+
+TEST_CASE("app_builder can be converted multiple times", "build") {
+  app_builder b = app::build("prog").version("1.0").add_flag(flag::build("verbose").arg_short('v'));
+  app first = b;
+  app second = b;
+  REQUIRE(first.parse_list({"prog", "-v"}).is_present("verbose"));
+  REQUIRE_FALSE(second.parse_list({"prog"}).is_present("verbose"));
+}
+
+TEST_CASE("non-ASCII bytes in case-insensitive matching do not invoke UB", "parse") {
+  app app_ = app::build("prog").add_option(
+      option::build("mode").arg_long("mode").possible_values({"caf\xc3\xa9", "th\xc3\xa9"}, true));
+  arg_matches m = app_.parse_list({"prog", "--mode", "caf\xc3\xa9"});
+  REQUIRE(m.value_of("mode") == "caf\xc3\xa9");
+}

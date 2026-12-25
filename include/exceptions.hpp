@@ -18,7 +18,7 @@ namespace cap {
       return msg_.c_str();
     }
 
-    const char *who() {
+    const char *who() const noexcept {
       return arg_.c_str();
     }
 
@@ -28,18 +28,19 @@ namespace cap {
   };
 
   template<typename exp_t, typename std::enable_if<std::is_base_of<std::exception, exp_t>::value>::type * = nullptr>
-  inline void panic(const exp_t &exp) {
+  [[noreturn]] inline void panic(const exp_t &exp) {
 #ifdef CAP_NO_EXCEPTIONS
-    std::string log_msg = ERROR_LEVEL + std::string(exp.what()) + "\n";
+    std::string log_msg = std::string(detail::error_level()) + exp.what() + "\n";
     std::fwrite(log_msg.c_str(), sizeof(char), log_msg.size(), stderr);
-    exit(-1);
+    std::exit(EXIT_FAILURE);
 #else
     throw exp;
 #endif
   }
 
   inline void warning(const std::string &msg) {
-    println(WARNING_LEVEL + msg);
+    std::string log_msg = std::string(detail::warning_level()) + msg + "\n";
+    std::fwrite(log_msg.c_str(), sizeof(char), log_msg.size(), stderr);
   }
 
   class cap_build_exception : public cap_exception {
@@ -214,6 +215,16 @@ namespace cap {
    public:
     explicit cannot_hide_required_arguments(const std::string &arg_name) {
       msg_ = "required arguments cannot be hidden from help text " + arg_name;
+    }
+  };
+
+  class default_value_not_in_possible_values : public cap_build_exception {
+   public:
+    default_value_not_in_possible_values(const std::string &arg_name, const std::string &default_val,
+                                         const std::string &possible_values) {
+      arg_ = arg_name;
+      msg_ = "default value '" + default_val + "' is not valid for argument '" + arg_name + "': it should be one of ["
+          + possible_values + "]";
     }
   };
 
