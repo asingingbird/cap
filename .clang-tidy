@@ -1,0 +1,14 @@
+# clang-tidy configuration for cap.
+#
+# We keep the default check set, with these project-specific adjustments:
+#   1. Disable clang-analyzer-optin.core.EnumCastOutOfRange. This fires a
+#      false positive inside the vendored Catch2 single header
+#      (tests/catch.hpp), where flag enums are intentionally combined with
+#      bitwise-or (e.g. Normal | FalseTest). It is not a defect in cap.
+#   2. Restrict header diagnostics to cap's own headers; never report issues
+#      in the third-party Catch2 header.
+#   3. Treat every remaining warning as an error, so `make lint` fails on
+#      any new diagnostic.
+Checks: '-clang-analyzer-optin.core.EnumCastOutOfRange'
+HeaderFilterRegex: 'include/.*'
+WarningsAsErrors: '*'
