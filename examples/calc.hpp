@@ -9,10 +9,8 @@
 #include "../include/cap.hpp"
 #include "calc_engine.hpp"
 
-using namespace cap;
-
-inline app build_app() {
-  return app::build("calc")
+inline cap::app build_app() {
+  return cap::app::build("calc")
       .version("1.0.0")
       .long_version("calc 1.0.0 — built on cap")
       .author("asingingbird.cb")
@@ -119,9 +117,9 @@ inline app build_app() {
           "calc stats \"1+1\" 4 \"2*2\" 5\n"
           "calc seq --from 0 --to \"2*pi\" --step \"pi/2\"")
       // -------- global arguments (usable before or after any subcommand) --------
-      .add_flag(flag::build("verbose").arg_short('v').arg_long("verbose").multiple().global().help(
+      .add_flag(cap::flag::build("verbose").arg_short('v').arg_long("verbose").multiple().global().help(
           "Show diagnostics; repeat (-vv) for more detail."))
-      .add_option(option::build("precision")
+      .add_option(cap::option::build("precision")
                       .arg_short('p')
                       .arg_long("precision")
                       .value_name("N")
@@ -129,7 +127,7 @@ inline app build_app() {
                       .global()
                       .help("Number of decimal places to display. Values smaller than this "
                             "precision display as 0; increase N to see them."))
-      .add_option(option::build("format")
+      .add_option(cap::option::build("format")
                       .arg_short('f')
                       .arg_long("format")
                       .value_name("FMT")
@@ -137,13 +135,13 @@ inline app build_app() {
                       .default_value("text")
                       .global()
                       .help("Output format."))
-      .add_flag(flag::build("debug-tokens")
+      .add_flag(cap::flag::build("debug-tokens")
                     .arg_long("debug-tokens")
                     .global()
                     .hide()
                     .help("Dump the tokenizer output (internal)."))
       // -------- bare invocation evaluates an expression (the default path) --------
-      .add_positional(positional::build("expression")
+      .add_positional(cap::positional::build("expression")
                           .value_name("EXPR")
                           .multiple()
                           .allow_hyphen_values()
@@ -154,35 +152,35 @@ inline app build_app() {
                                      "it is read from standard input."))
       // -------- subcommands for the non-pure-calculation operations --------
       .add_subcommand(
-          subcommand::build("stats")
+          cap::subcommand::build("stats")
               .description("Compute statistics over a list of expressions.")
               .examples("calc stats 1 2 3 4\n"
                         "calc stats \"1, 2, 3, 4\"\n"
                         "calc stats \"1+1\" \"2*2\" 5\n"
                         "calc --format json stats --sort desc 3 1 2")
-              .add_positional(positional::build("values").value_name("EXPR").multiple().allow_hyphen_values().help(
+              .add_positional(cap::positional::build("values").value_name("EXPR").multiple().allow_hyphen_values().help(
                   "Values to summarise. Pass each value as a separate argument, or group "
                   "several into one comma- or space-separated argument. An expression "
                   "containing spaces must be a separate argument with no internal spaces "
                   "(e.g. \"1+1\"), since spaces separate values."))
-              .add_option(option::build("sort")
+              .add_option(cap::option::build("sort")
                               .arg_long("sort")
                               .value_name("ORDER")
                               .possible_values({"asc", "desc"})
                               .help("Sort the values before reporting; omit to keep input order.")))
       .add_subcommand(
-          subcommand::build("sequence")
+          cap::subcommand::build("sequence")
               .alias("seq")
               .description("Generate a numeric sequence.")
               .examples("calc seq --to 5\n"
                         "calc seq --from 0 --to \"2*pi\" --step \"pi/2\"\n"
                         "calc seq --from 1 --to 10 --count 5\n"
                         "calc seq --from 5 --to 1 ! --step 1")
-              .add_option(option::build("from").arg_long("from").value_name("EXPR").default_value("1").help(
+              .add_option(cap::option::build("from").arg_long("from").value_name("EXPR").default_value("1").help(
                   "Start value, an expression."))
-              .add_option(option::build("to").arg_long("to").value_name("EXPR").required().help(
+              .add_option(cap::option::build("to").arg_long("to").value_name("EXPR").required().help(
                   "End value, inclusive (required)."))
-              .add_option(option::build("step")
+              .add_option(cap::option::build("step")
                               .arg_long("step")
                               .value_name("EXPR")
                               .requires_arg("to")
@@ -190,10 +188,10 @@ inline app build_app() {
                               .can_be_reversed()
                               .help("Increment between values; '! --step S' counts downward. Cannot "
                                     "be combined with --count."))
-              .add_option(option::build("count").arg_long("count").value_name("N").conflict_with("step").help(
+              .add_option(cap::option::build("count").arg_long("count").value_name("N").conflict_with("step").help(
                   "Number of evenly spaced values to generate. Cannot be combined with --step.")))
       .add_subcommand(
-          subcommand::build("convert")
+          cap::subcommand::build("convert")
               .aliases({"conv", "cvt"})
               .description("Convert a value between units of the same family (length, mass, data, time, "
                            "speed, volume, area, pressure, energy, temperature). Units are "
@@ -219,13 +217,13 @@ inline app build_app() {
                                 "    pressure      Pa, mmHg, kPa, psi, bar, atm\n"
                                 "    energy        cal, J, kcal, kJ, Wh, kWh\n"
                                 "    temperature   C, F, K")
-              .add_positional(positional::build("value").value_name("VALUE").required().help(
+              .add_positional(cap::positional::build("value").value_name("VALUE").required().allow_hyphen_values().help(
                   "Value to convert; may be an expression (required)."))
-              .add_positional(positional::build("from").value_name("FROM").required().help(
+              .add_positional(cap::positional::build("from").value_name("FROM").required().help(
                   "Source unit, e.g. m, kg, GB, F (required)."))
-              .add_positional(positional::build("to").value_name("TO").help(
+              .add_positional(cap::positional::build("to").value_name("TO").help(
                   "Target unit, in the same family as FROM; if omitted, convert to every "
                   "other unit in the family.")));
 }
 
-#endif // CALC_APP_HPP
+#endif // CALC_HPP

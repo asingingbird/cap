@@ -18,18 +18,9 @@
 #include <utility>
 #include <vector>
 
-using std::cerr;
-using std::cin;
-using std::cout;
-using std::endl;
-using std::ostringstream;
-using std::pair;
-using std::string;
-using std::vector;
-
 // Thrown when an expression cannot be parsed or evaluated.
 struct eval_error : std::runtime_error {
-  explicit eval_error(const string &msg) : std::runtime_error(msg) {}
+  explicit eval_error(const std::string &msg) : std::runtime_error(msg) {}
 };
 
 // Euclidean gcd on unsigned long long, used by the exact-integer comb() implementation to cancel
@@ -60,14 +51,14 @@ class evaluator {
  public:
   evaluator() = default;
 
-  double eval(const string &source) {
+  double eval(const std::string &source) {
     src_ = source;
     pos_ = 0;
     depth_ = 0;
     double result = check_finite(parse_expr());
     skip_spaces();
     if (pos_ != src_.size()) {
-      throw eval_error("unexpected character '" + string(1, src_[pos_]) + "' in expression");
+      throw eval_error("unexpected character '" + std::string(1, src_[pos_]) + "' in expression");
     }
     return result;
   }
@@ -102,7 +93,7 @@ class evaluator {
     return finite_or_throw(v);
   }
 
-  const string &symbol() const {
+  const std::string &symbol() const {
     return src_;
   }
 
@@ -112,7 +103,7 @@ class evaluator {
     }
   }
 
-  bool match(const string &op) {
+  bool match(const std::string &op) {
     skip_spaces();
     if (src_.compare(pos_, op.size(), op) == 0) {
       pos_ += op.size();
@@ -218,7 +209,7 @@ class evaluator {
     if (c == '\0') {
       throw eval_error("unexpected end of expression");
     }
-    throw eval_error("unexpected character '" + string(1, c) + "'");
+    throw eval_error("unexpected character '" + std::string(1, c) + "'");
   }
 
   double parse_number() {
@@ -232,7 +223,7 @@ class evaluator {
         break;
       }
     }
-    string text = src_.substr(start, pos_ - start);
+    std::string text = src_.substr(start, pos_ - start);
     try {
       size_t consumed = 0;
       double value = std::stod(text, &consumed);
@@ -252,12 +243,12 @@ class evaluator {
     while (pos_ < src_.size() && (std::isalnum(static_cast<unsigned char>(src_[pos_])) || src_[pos_] == '_')) {
       ++pos_;
     }
-    string name = src_.substr(start, pos_ - start);
+    std::string name = src_.substr(start, pos_ - start);
 
     skip_spaces();
     if (pos_ < src_.size() && src_[pos_] == '(') {
       ++pos_; // consume '('
-      vector<double> args;
+      std::vector<double> args;
       if (peek() != ')') {
         args.push_back(parse_expr());
         while (match(",")) {
@@ -273,7 +264,7 @@ class evaluator {
     return lookup_constant(name);
   }
 
-  double lookup_constant(const string &name) {
+  double lookup_constant(const std::string &name) {
     if (name == "pi")
       return kPi;
     if (name == "e")
@@ -283,11 +274,11 @@ class evaluator {
     throw eval_error("unknown name '" + name + "'");
   }
 
-  double call_function(const string &name, const vector<double> &args) {
+  double call_function(const std::string &name, const std::vector<double> &args) {
     return check_finite(call_function_impl(name, args));
   }
 
-  double call_function_impl(const string &name, const vector<double> &args) {
+  double call_function_impl(const std::string &name, const std::vector<double> &args) {
     // Arity helpers that produce a clear message naming the function.
     auto need = [&](size_t n) {
       if (args.size() != n) {
@@ -302,7 +293,7 @@ class evaluator {
       }
     };
     // Domain check: raise a descriptive error instead of silently returning nan.
-    auto require = [&](bool ok, const string &why) {
+    auto require = [&](bool ok, const std::string &why) {
       if (!ok) {
         throw eval_error("function '" + name + "': " + why);
       }
@@ -593,7 +584,7 @@ class evaluator {
         return total;
       }
       if (name == "median") {
-        vector<double> sorted(args);
+        std::vector<double> sorted(args);
         std::sort(sorted.begin(), sorted.end());
         size_t mid = sorted.size() / 2;
         return (sorted.size() % 2 == 1) ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2.0;
@@ -615,7 +606,7 @@ class evaluator {
     throw eval_error("unknown function '" + name + "'");
   }
 
-  string src_;
+  std::string src_;
   size_t pos_ = 0;
   int depth_ = 0;
 };
@@ -624,19 +615,19 @@ class evaluator {
 // Output formatting. The global --format option selects one of these.
 // ---------------------------------------------------------------------------
 
-inline string format_number(double value, int precision) {
+inline std::string format_number(double value, int precision) {
   // Normalize negative zero (e.g. from `0 * -1`) so it prints as "0", not "-0".
   // -0.0 == 0.0 is true per IEEE-754, and assigning the literal drops the sign bit.
   if (value == 0.0) {
     value = 0.0;
   }
-  ostringstream os;
+  std::ostringstream os;
   os.setf(std::ios::fixed);
   os.precision(precision);
   os << value;
-  string s = os.str();
+  std::string s = os.str();
   // Trim trailing zeros (and a dangling dot) so "6.00" prints as "6".
-  if (s.find('.') != string::npos) {
+  if (s.find('.') != std::string::npos) {
     size_t last = s.find_last_not_of('0');
     if (s[last] == '.') {
       --last;
@@ -652,38 +643,39 @@ inline string format_number(double value, int precision) {
 }
 
 // Renders a label/value map in the chosen format. `order` fixes the key order.
-inline void print_result(const string &format, const vector<pair<string, double>> &items, int precision) {
+inline void print_result(const std::string &format, const std::vector<std::pair<std::string, double>> &items,
+                         int precision) {
   if (format == "json") {
-    cout << "{";
+    std::cout << "{";
     for (size_t i = 0; i < items.size(); ++i) {
-      cout << (i ? ", " : " ") << '"' << items[i].first << "\": " << format_number(items[i].second, precision);
+      std::cout << (i ? ", " : " ") << '"' << items[i].first << "\": " << format_number(items[i].second, precision);
     }
-    cout << " }" << endl;
+    std::cout << " }" << std::endl;
   } else if (format == "csv") {
     for (size_t i = 0; i < items.size(); ++i) {
-      cout << (i ? "," : "") << items[i].first;
+      std::cout << (i ? "," : "") << items[i].first;
     }
-    cout << endl;
+    std::cout << std::endl;
     for (size_t i = 0; i < items.size(); ++i) {
-      cout << (i ? "," : "") << format_number(items[i].second, precision);
+      std::cout << (i ? "," : "") << format_number(items[i].second, precision);
     }
-    cout << endl;
+    std::cout << std::endl;
   } else { // text
     for (const auto &item : items) {
       if (items.size() == 1 && item.first == "result") {
-        cout << format_number(item.second, precision) << endl;
+        std::cout << format_number(item.second, precision) << std::endl;
       } else {
-        cout << item.first << " = " << format_number(item.second, precision) << endl;
+        std::cout << item.first << " = " << format_number(item.second, precision) << std::endl;
       }
     }
   }
 }
 
 // Reads whitespace-separated tokens from stdin (used when no operands are given).
-inline vector<string> read_tokens_from_stdin() {
-  vector<string> tokens;
-  string token;
-  while (cin >> token) {
+inline std::vector<std::string> read_tokens_from_stdin() {
+  std::vector<std::string> tokens;
+  std::string token;
+  while (std::cin >> token) {
     tokens.push_back(token);
   }
   return tokens;
@@ -692,10 +684,10 @@ inline vector<string> read_tokens_from_stdin() {
 // Splits list operands so a list can be written as separate arguments or as a single argument using
 // commas and/or whitespace as separators. For example {"1 2", "3,4"} and {"1", "2", "3", "4"} both
 // yield {"1", "2", "3", "4"}. Empty fields are dropped.
-inline vector<string> split_values(const vector<string> &raw) {
-  vector<string> out;
-  for (const string &item : raw) {
-    string field;
+inline std::vector<std::string> split_values(const std::vector<std::string> &raw) {
+  std::vector<std::string> out;
+  for (const std::string &item : raw) {
+    std::string field;
     for (char c : item) {
       if (c == ',' || std::isspace(static_cast<unsigned char>(c))) {
         if (!field.empty()) {
@@ -722,12 +714,12 @@ inline vector<string> split_values(const vector<string> &raw) {
 // ---------------------------------------------------------------------------
 
 struct linear_unit {
-  string family;
+  std::string family;
   double to_base; // multiply a value in this unit by `to_base` to get base units
 };
 
-inline const std::map<string, linear_unit> &unit_table() {
-  static const std::map<string, linear_unit> table = {
+inline const std::map<std::string, linear_unit> &unit_table() {
+  static const std::map<std::string, linear_unit> table = {
       // length (base: metre)
       {"m", {"length", 1.0}},
       {"km", {"length", 1000.0}},
@@ -799,19 +791,19 @@ inline const std::map<string, linear_unit> &unit_table() {
 // used in unit_table() and the temperature units, e.g. "KM" -> "km", "c" ->
 // "C"). Returns the canonical name, or "" if no unit matches. The current unit
 // set has no case-insensitive collisions, so the mapping is unambiguous.
-inline string canonical_unit(const string &unit) {
-  string lower;
+inline std::string canonical_unit(const std::string &unit) {
+  std::string lower;
   lower.reserve(unit.size());
   for (char c : unit) {
     lower.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
   }
-  static const std::map<string, string> lookup = [] {
-    std::map<string, string> map;
-    for (const string &temp : {string("C"), string("F"), string("K")}) {
-      map[string(1, static_cast<char>(std::tolower(static_cast<unsigned char>(temp[0]))))] = temp;
+  static const std::map<std::string, std::string> lookup = [] {
+    std::map<std::string, std::string> map;
+    for (const std::string &temp : {std::string("C"), std::string("F"), std::string("K")}) {
+      map[std::string(1, static_cast<char>(std::tolower(static_cast<unsigned char>(temp[0]))))] = temp;
     }
     for (const auto &entry : unit_table()) {
-      string key;
+      std::string key;
       for (char c : entry.first) {
         key.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
       }
@@ -820,11 +812,11 @@ inline string canonical_unit(const string &unit) {
     return map;
   }();
   auto it = lookup.find(lower);
-  return it == lookup.end() ? string() : it->second;
+  return it == lookup.end() ? std::string() : it->second;
 }
 
 // Converts a temperature between C, F and K. Returns false if a unit is unknown.
-inline bool convert_temperature(double value, const string &from, const string &to, double *out) {
+inline bool convert_temperature(double value, const std::string &from, const std::string &to, double *out) {
   // Normalise to Celsius first.
   double celsius;
   if (from == "C") {
@@ -850,8 +842,8 @@ inline bool convert_temperature(double value, const string &from, const string &
 
 // The units of each family in the order they should be displayed (ascending
 // unit size). Used when converting to a whole family.
-inline const vector<string> &family_units(const string &family) {
-  static const std::map<string, vector<string>> units = {
+inline const std::vector<std::string> &family_units(const std::string &family) {
+  static const std::map<std::string, std::vector<std::string>> units = {
       {"length", {"mm", "cm", "in", "ft", "yd", "m", "km", "mi"}},
       {"mass", {"mg", "g", "oz", "lb", "kg"}},
       {"data", {"B", "KB", "MB", "GB", "TB"}},
@@ -863,15 +855,15 @@ inline const vector<string> &family_units(const string &family) {
       {"pressure", {"Pa", "mmHg", "kPa", "psi", "bar", "atm"}},
       {"energy", {"cal", "J", "kcal", "kJ", "Wh", "kWh"}},
   };
-  static const vector<string> none;
+  static const std::vector<std::string> none;
   auto it = units.find(family);
   return it == units.end() ? none : it->second;
 }
 
 // Returns the family a unit belongs to (e.g. "length", "mass", "time",
 // "temperature"). Throws eval_error if the unit is unknown.
-inline string family_of(const string &unit) {
-  string canon = canonical_unit(unit);
+inline std::string family_of(const std::string &unit) {
+  std::string canon = canonical_unit(unit);
   if (canon.empty()) {
     throw eval_error("unknown unit '" + unit + "'");
   }
@@ -883,9 +875,9 @@ inline string family_of(const string &unit) {
 
 // Converts `value` from one unit to another. Throws eval_error on bad units or
 // a cross-family conversion.
-inline double convert_units(double value, const string &from, const string &to) {
-  string from_canon = canonical_unit(from);
-  string to_canon = canonical_unit(to);
+inline double convert_units(double value, const std::string &from, const std::string &to) {
+  std::string from_canon = canonical_unit(from);
+  std::string to_canon = canonical_unit(to);
   if (from_canon.empty()) {
     throw eval_error("unknown unit '" + from + "'");
   }
@@ -918,11 +910,11 @@ inline double convert_units(double value, const string &from, const string &to) 
 // Converts `value` from `from` to every other unit in the same family, in the
 // fixed display order from family_units(). Throws eval_error if `from` is
 // unknown.
-inline vector<pair<string, double>> convert_to_family(double value, const string &from) {
-  vector<pair<string, double>> out;
-  const string from_canon = canonical_unit(from);
-  const string family = family_of(from);
-  for (const string &unit : family_units(family)) {
+inline std::vector<std::pair<std::string, double>> convert_to_family(double value, const std::string &from) {
+  std::vector<std::pair<std::string, double>> out;
+  const std::string from_canon = canonical_unit(from);
+  const std::string family = family_of(from);
+  for (const std::string &unit : family_units(family)) {
     if (unit != from_canon) {
       out.emplace_back(unit, convert_units(value, from_canon, unit));
     }

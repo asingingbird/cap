@@ -2,6 +2,7 @@
 #include <iostream>
 #include <iterator>
 #include <set>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -25,14 +26,16 @@ using namespace cap;
 std::string join_path(const std::string &root, const std::string &path) {
 #ifdef _WIN32
   const char PATH_SEPARATOR = '\\';
+  if (!root.empty() && (root.back() == '\\' || root.back() == '/')) {
+    return root + path;
+  }
 #else
   const char PATH_SEPARATOR = '/';
-#endif
   if (!root.empty() && root.back() == PATH_SEPARATOR) {
     return root + path;
-  } else {
-    return root + PATH_SEPARATOR + path;
   }
+#endif
+  return root + PATH_SEPARATOR + path;
 }
 
 bool is_directory(const string &path) {
@@ -67,6 +70,9 @@ string get_hdrs_include(const vector<string> &hdrs, const string &include_dir) {
     }
     string line;
     while (getline(file, line)) {
+      if (!line.empty() && line.back() == '\r') {
+        line.pop_back();
+      }
       if (line == "namespace cap {") {
         break;
         // This is an include-line
@@ -150,7 +156,13 @@ app build_app() {
 
 int main(int argc, char **argv) {
   app my_app = build_app();
-  arg_matches matches = my_app.parse(argc, argv);
+  arg_matches matches;
+  try {
+    matches = my_app.parse(argc, argv);
+  } catch (const cap::cap_exception &e) {
+    cerr << "generate_single_header: " << e.what() << endl;
+    return 1;
+  }
 
   string include_dir = matches.value_of("include-dir");
   string output_file = matches.value_of("output-path");
@@ -164,32 +176,32 @@ int main(int argc, char **argv) {
 
   string cap = read_file(join_path(include_dir, hdr_cap));
   if (cap.empty()) {
-    return -1;
+    return 1;
   }
 
   size_t content_idx = cap.find(include_cap_hdr);
   if (content_idx == string::npos) {
     cerr << "Cannot find app.hpp in cap.hpp" << endl;
-    return -1;
+    return 1;
   }
 
   string hdrs_content = get_hdrs_content(hdr_list, include_dir);
   if (hdrs_content.empty()) {
     cerr << "Failed to generate header content; aborting without writing " << output_file << endl;
-    return -1;
+    return 1;
   }
   cap.replace(content_idx, include_cap_hdr.size(), hdrs_content);
 
   ofstream file(output_file);
   if (!file.is_open()) {
     cerr << "Cannot open file " << output_file << endl;
-    return -1;
+    return 1;
   }
   file.write(cap.c_str(), (streamsize) cap.size());
   file.flush();
   if (!file.good()) {
     cerr << "Failed to write " << output_file << " (disk full or I/O error)" << endl;
-    return -1;
+    return 1;
   }
 
   return 0;

@@ -56,38 +56,48 @@ app build_app() {
 
 int main(int argc, const char **argv) {
   app player = build_app();
-  arg_matches matches = player.parse(argc, argv);
+  try {
+    arg_matches matches = player.parse(argc, argv);
 
-  string video_to_play = matches.value_of("video");
-  cout << "Start playing video " << video_to_play << " ..." << endl;
-  if (matches.is_present("subtitle")) {
-    cout << "Using subtitles:" << endl;
-    for (const auto &sub : matches.values_of("subtitle")) {
-      cout << "    " << sub << endl;
+    string video_to_play = matches.value_of("video");
+    cout << "Start playing video " << video_to_play << " ..." << endl;
+    if (matches.is_present("subtitle")) {
+      cout << "Using subtitles:" << endl;
+      for (const auto &sub : matches.values_of("subtitle")) {
+        cout << "    " << sub << endl;
+      }
     }
-  }
 
-  if (matches.is_present("fullscreen_mode")) {
-    cout << "Entering fullscreen mode ..." << endl;
-  }
-
-  if (matches.is_present("resume")) {
-    cout << "Resuming from last break point ..." << endl;
-  }
-
-  if (matches.is_present("start_time")) {
-    cout << "Start playing from: " << matches["start_time"].as<uint64_t>() << " seconds ..." << endl;
-  }
-
-  if (matches.is_present("loop")) {
-    uint64_t t = matches["loop"].as_or(1);
-    if (t > 1) {
-      cout << "Will loop for " << t << " times" << endl;
+    if (matches.is_present("fullscreen_mode")) {
+      cout << "Entering fullscreen mode ..." << endl;
     }
-  }
 
-  cout << endl << "All arguments provided: " << endl;
-  for (const auto &arg : matches.matched_sequence()) {
-    cout << "    " << arg << endl;
+    if (matches.is_present("resume")) {
+      cout << "Resuming from last break point ..." << endl;
+    }
+
+    if (matches.is_present("start_time")) {
+      cout << "Start playing from: " << matches["start_time"].as<uint64_t>() << " seconds ..." << endl;
+    }
+
+    if (matches.is_present("end_time")) {
+      cout << "Stop playing at: " << matches["end_time"].as<uint64_t>() << " seconds ..." << endl;
+    }
+
+    if (matches.is_present("loop")) {
+      uint64_t t = matches["loop"].as_or<uint64_t>(1);
+      if (t > 1) {
+        cout << "Will loop for " << t << " times" << endl;
+      }
+    }
+
+    cout << endl << "All arguments provided: " << endl;
+    for (const auto &arg : matches.matched_sequence()) {
+      cout << "    " << arg << endl;
+    }
+  } catch (const cap::cap_exception &e) {
+    cerr << "video_player: " << e.what() << endl;
+    return 1;
   }
+  return 0;
 }

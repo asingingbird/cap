@@ -110,6 +110,14 @@ int run_stats(const arg_matches &m, int precision, const string &format) {
   variance /= values.size();
   double stddev = std::sqrt(variance);
 
+  if (!order.empty() && format == "text") {
+    cout << "values =";
+    for (double v : values) {
+      cout << ' ' << format_number(v, precision);
+    }
+    cout << endl;
+  }
+
   print_result(format,
                {{"count", static_cast<double>(values.size())},
                 {"sum", sum},
@@ -270,20 +278,30 @@ int main(int argc, const char **argv) {
 
     // Global options are readable regardless of which subcommand (if any) ran.
     uint64_t verbosity = m.occurrences_of("verbose");
-    // Read precision defensively: fall back to 4 if the user passed garbage.
+    // Read precision defensively: warn and fall back to 4 if invalid or out of bounds.
+    static const int kMaxPrecision = 50;
     bool ok = false;
     int precision = m["precision"].as_or(4, &ok);
-    if (!ok || precision < 0) {
+    if (!ok || precision < 0 || precision > kMaxPrecision) {
+      cerr << "calc: invalid precision '" << m.value_of("precision") << "', using 4 (valid range: 0.." << kMaxPrecision
+           << ")" << endl;
       precision = 4;
     }
     const string format = m.value_of("format");
 
     // The hidden --debug-tokens flag is accepted even though it never shows in help.
     if (m.is_present("debug-tokens")) {
-      cerr << "[debug] token dump is enabled" << endl;
+      cerr << "[debug] tokens:";
+      for (int i = 0; i < argc; ++i) {
+        cerr << " [" << argv[i] << "]";
+      }
+      cerr << endl;
     }
 
-    if (verbosity >= 2) {
+    if (verbosity == 1) {
+      cerr << "[info] subcommand=" << (m.is_subcommand() ? m.subcommand() : "eval") << " format=" << format
+           << " precision=" << precision << endl;
+    } else if (verbosity >= 2) {
       print_diagnostics(m);
     }
 

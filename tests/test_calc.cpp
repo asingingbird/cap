@@ -6,6 +6,9 @@
 #include "../examples/calc.hpp"
 #include "catch.hpp"
 
+using std::string;
+using std::vector;
+
 // Evaluates an expression in radian mode (the default).
 static double evald(const string &expr) {
   evaluator ev;
@@ -569,4 +572,13 @@ TEST_CASE("CLI: allow_hyphen_values lets positionals take negative numbers and e
   cap::arg_matches m4 = app4.parse_list({"calc", "stats", "--sort", "desc", "-5", "1"});
   REQUIRE(m4.value_of("sort") == "desc");
   REQUIRE(m4.values_of("values") == std::vector<std::string>{"-5", "1"});
+}
+
+TEST_CASE("CLI: convert accepts negative values via allow_hyphen_values", "calc-cli") {
+  cap::app app = build_app();
+  cap::arg_matches m = app.parse_list({"calc", "convert", "-40", "F", "C"});
+  REQUIRE(m.is_subcommand("convert"));
+  REQUIRE(m.value_of("value") == "-40");
+  REQUIRE(m.value_of("from") == "F");
+  REQUIRE(m.value_of("to") == "C");
 }
