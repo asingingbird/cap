@@ -62,6 +62,7 @@ jobs:
             export CXX="${{ matrix.compiler }}"
           fi
           cmake -S . -B build \
+            -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_CXX_STANDARD=${{ matrix.cxx_std }} \
             -DCMAKE_CXX_STANDARD_REQUIRED=ON \
             -DCMAKE_CXX_EXTENSIONS=OFF
@@ -71,6 +72,33 @@ jobs:
 
       - name: Test
         run: ctest --test-dir build -C Release --output-on-failure
+
+  sanitizers:
+    name: Sanitizers (ubuntu-latest, clang++, ASan+UBSan)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configure
+        env:
+          CXX: clang++
+        run: |
+          cmake -S . -B build \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_CXX_STANDARD=14 \
+            -DCMAKE_CXX_STANDARD_REQUIRED=ON \
+            -DCMAKE_CXX_EXTENSIONS=OFF \
+            -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer"
+
+      - name: Build
+        run: cmake --build build --parallel
+
+      - name: Test
+        env:
+          ASAN_OPTIONS: detect_leaks=1
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+        run: ctest --test-dir build --output-on-failure
 
   hygiene:
     name: Hygiene (single-header, format, lint, make test)
@@ -115,6 +143,14 @@ jobs:
           cmake -S . -B build
           cmake --build build --config Release --parallel
           cmake --install build --config Release --component cap --prefix "$PREFIX"
+
+      - name: Verify single-header install layout
+        shell: bash
+        run: |
+          PREFIX="$(cd install-prefix && (pwd -W 2>/dev/null || pwd))"
+          test -f "$PREFIX/include/cap.hpp"
+          test ! -e "$PREFIX/include/common.hpp"
+          test ! -e "$PREFIX/include/parser.hpp"
 
       - name: Build and run standalone consumer
         shell: bash
