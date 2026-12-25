@@ -78,6 +78,8 @@ class evaluator {
   // counts descent-function frames (≈5 per parenthesis level), so this allows ~200 levels of nesting —
   // far beyond any realistic expression, far below the stack-overflow threshold.
   static const int kMaxDepth = 1024;
+  static constexpr double kPi = 3.14159265358979323846;
+  static constexpr double kE = 2.71828182845904523536;
 
   // RAII guard incremented on entry to each recursive descent function and decremented on exit (including
   // during exception unwinding), keeping depth_ consistent across evaluations.
@@ -273,11 +275,11 @@ class evaluator {
 
   double lookup_constant(const string &name) {
     if (name == "pi")
-      return M_PI;
+      return kPi;
     if (name == "e")
-      return M_E;
+      return kE;
     if (name == "tau")
-      return 2.0 * M_PI;
+      return 2.0 * kPi;
     throw eval_error("unknown name '" + name + "'");
   }
 
@@ -367,11 +369,11 @@ class evaluator {
     // Angle-unit conversion helpers.
     if (name == "degrees") {
       need(1);
-      return args[0] * 180.0 / M_PI;
+      return args[0] * 180.0 / kPi;
     }
     if (name == "radians") {
       need(1);
-      return args[0] * M_PI / 180.0;
+      return args[0] * kPi / 180.0;
     }
 
     // Exponential / logarithmic.

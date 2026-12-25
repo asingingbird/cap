@@ -2,6 +2,7 @@
 #define CAP_APP_H
 
 #include <algorithm>
+#include <cstdlib>
 #include <sstream>
 #include <string>
 #include <unordered_set>
@@ -746,7 +747,7 @@ namespace cap {
 
         size_t subcommand_align = 4 /* indent before the subcommand name */ + max_subcommand_name_length_
             + 4 /* indent between subcommand and description */;
-        size_t max_width = std::min(HELP_MAX_ALIGN_WIDTH, app_parser_.term_width_);
+        size_t max_width = (std::min) (HELP_MAX_ALIGN_WIDTH, app_parser_.term_width_);
 
         bool start_help_at_newline = false;
         if (subcommand_align >= max_width) {
@@ -873,7 +874,7 @@ namespace cap {
 
         size_t subcommand_align = 4 /* indent before the subcommand name */ + max_subcommand_name_length_
             + 4 /* indent between subcommand and description */;
-        size_t max_width = std::min(HELP_MAX_ALIGN_WIDTH, app_parser_.term_width_);
+        size_t max_width = (std::min) (HELP_MAX_ALIGN_WIDTH, app_parser_.term_width_);
         bool start_help_at_newline = false;
         if (subcommand_align >= max_width) {
           start_help_at_newline = true;
@@ -1304,7 +1305,7 @@ namespace cap {
     // Adds a subcommand for the program.
     app_builder &add_subcommand(const subcommand &sub) {
       subcommand_assert(sub);
-      app_.max_subcommand_name_length_ = std::max(app_.max_subcommand_name_length_, sub.name_.size());
+      app_.max_subcommand_name_length_ = (std::max) (app_.max_subcommand_name_length_, sub.name_.size());
       if (!sub.is_hidden) {
         app_.subcommands_not_all_hidden_ = true;
       }
@@ -1462,7 +1463,7 @@ namespace cap {
   };
 
   // Builds an `app` with a specific app name.
-  app_builder app::build(const std::string &name) {
+  inline app_builder app::build(const std::string &name) {
     return app_builder(name);
   }
 } // namespace cap

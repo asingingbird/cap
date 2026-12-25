@@ -1,5 +1,7 @@
 # cap — A C++ Command Line Argument Parser
 
+[![CI](https://github.com/asingingbird/cap/actions/workflows/ci.yml/badge.svg)](https://github.com/asingingbird/cap/actions/workflows/ci.yml)
+
 `cap` is a simple yet powerful **header-only** C++ argument parser, inspired by Rust's
 [clap](https://github.com/clap-rs/clap). It uses a fluent builder API to declare flags,
 options, positional arguments, and subcommands, then parses `argc`/`argv` (or a string /

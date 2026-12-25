@@ -77,15 +77,28 @@ $(BUILD_DIR)/test_cap_release: $(RELEASE_TEST_SRC) $(CAP_HDRS)
 	@echo "Building test suite (release mode, NDEBUG) ..."
 	@$(CXX) $(CXXFLAGS) -DNDEBUG -I$(INCLUDE_DIR) -I$(TESTS_DIR) -o $@ $(RELEASE_TEST_SRC)
 
+MULTI_TU_SRCS   := $(TESTS_DIR)/test_cap_multi_tu_a.cpp $(TESTS_DIR)/test_cap_multi_tu_b.cpp
+
 $(BUILD_DIR)/test_calc: $(CALC_TEST_SRC) $(EXAMPLES_DIR)/calc.hpp $(EXAMPLES_DIR)/calc_engine.hpp
 	@mkdir -p $(BUILD_DIR)
 	@echo "Building calc tests ..."
 	@$(CXX) $(CXXFLAGS) -I$(INCLUDE_DIR) -I$(TESTS_DIR) -o $@ $(CALC_TEST_SRC)
 
+$(BUILD_DIR)/test_cap_multi_tu: $(MULTI_TU_SRCS) $(CAP_HDRS)
+	@mkdir -p $(BUILD_DIR)
+	@echo "Building multi-TU test (modular headers) ..."
+	@$(CXX) $(CXXFLAGS) -I$(INCLUDE_DIR) -o $@ $(MULTI_TU_SRCS)
+
+$(BUILD_DIR)/test_cap_single_multi_tu: $(MULTI_TU_SRCS) $(SINGLE_DIR)/cap.hpp
+	@mkdir -p $(BUILD_DIR)
+	@echo "Building multi-TU test (single header) ..."
+	@$(CXX) $(CXXFLAGS) -I$(SINGLE_DIR) -o $@ $(MULTI_TU_SRCS)
+
 # Build and run every test suite: the cap library against both the modular
-# headers and the generated single header, plus the calc example's tests.
+# headers and the generated single header, plus the calc example's tests and
+# multi-TU linkage checks.
 .PHONY: test
-test: $(BUILD_DIR)/test_cap $(BUILD_DIR)/test_cap_single $(BUILD_DIR)/test_cap_release $(BUILD_DIR)/test_calc
+test: $(BUILD_DIR)/test_cap $(BUILD_DIR)/test_cap_single $(BUILD_DIR)/test_cap_release $(BUILD_DIR)/test_calc $(BUILD_DIR)/test_cap_multi_tu $(BUILD_DIR)/test_cap_single_multi_tu
 	@echo "Running cap tests (modular headers) ..."
 	@$(BUILD_DIR)/test_cap
 	@echo "Running cap tests (single header) ..."
@@ -94,6 +107,10 @@ test: $(BUILD_DIR)/test_cap $(BUILD_DIR)/test_cap_single $(BUILD_DIR)/test_cap_r
 	@$(BUILD_DIR)/test_cap_release
 	@echo "Running calc tests ..."
 	@$(BUILD_DIR)/test_calc
+	@echo "Running multi-TU test (modular headers) ..."
+	@$(BUILD_DIR)/test_cap_multi_tu
+	@echo "Running multi-TU test (single header) ..."
+	@$(BUILD_DIR)/test_cap_single_multi_tu
 
 # ---- build (example programs; merged from the old examples/Makefile) -------
 

@@ -91,6 +91,15 @@ if(CMAKE_PROJECT_NAME STREQUAL "cap")
     target_include_directories(test_calc PRIVATE include tests)
     add_test(NAME test_calc COMMAND test_calc)
 
+    # Multi-translation-unit linkage tests (modular headers and single header).
+    add_executable(test_cap_multi_tu tests/test_cap_multi_tu_a.cpp tests/test_cap_multi_tu_b.cpp)
+    target_link_libraries(test_cap_multi_tu PRIVATE cap::cap)
+    add_test(NAME test_cap_multi_tu COMMAND test_cap_multi_tu)
+
+    add_executable(test_cap_single_multi_tu tests/test_cap_multi_tu_a.cpp tests/test_cap_multi_tu_b.cpp)
+    target_include_directories(test_cap_single_multi_tu PRIVATE include1)
+    add_test(NAME test_cap_single_multi_tu COMMAND test_cap_single_multi_tu)
+
     add_executable(video_player examples/video_player.cpp)
     target_link_libraries(video_player PRIVATE cap::cap)
 

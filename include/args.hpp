@@ -591,7 +591,7 @@ namespace cap {
   };
 
   // Builds a `positional` with a specific positional argument name, the name cannot be empty.
-  positional_builder positional::build(std::string name) {
+  inline positional_builder positional::build(std::string name) {
     return positional_builder(std::move(name));
   }
 } // namespace cap

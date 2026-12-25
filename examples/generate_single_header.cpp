@@ -6,7 +6,13 @@
 #include <vector>
 
 #ifdef _WIN32
-#include <fileapi.h>
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
 #else
 #include <sys/stat.h>
 #endif
@@ -31,10 +37,10 @@ std::string join_path(const std::string &root, const std::string &path) {
 
 bool is_directory(const string &path) {
 #ifdef _WIN32
-  DWORD attr = GetFileAttributes(path.c_str());
+  DWORD attr = GetFileAttributesA(path.c_str());
   return attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY) != 0;
 #else
-  struct stat path_info {};
+  struct stat path_info{};
   return stat(path.c_str(), &path_info) == 0 && S_ISDIR(path_info.st_mode);
 #endif
 }

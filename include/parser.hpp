@@ -2,11 +2,13 @@
 #define CAP_PARSER_H
 
 #include <algorithm>
+#include <cctype>
 #include <memory>
 #include <set>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 #include "args.hpp"
@@ -837,7 +839,7 @@ namespace cap {
           }
           // |FLAGS:
           // |    -a, --all    some help text about this flag
-          statistics_.max_flag_align = std::max(statistics_.max_flag_align, flag_align);
+          statistics_.max_flag_align = (std::max) (statistics_.max_flag_align, flag_align);
         }
       }
 
@@ -872,7 +874,7 @@ namespace cap {
           option_align += 3 /* for ` <>` */ + value_name.size() + 4 /* indent between argument and help */;
           // |OPTIONS:
           // |    -a, --all <value_name>    some help text about this option
-          statistics_.max_option_align = std::max(statistics_.max_option_align, option_align);
+          statistics_.max_option_align = (std::max) (statistics_.max_option_align, option_align);
         }
       }
 
@@ -884,7 +886,7 @@ namespace cap {
         }
         // |ARGS:
         // |    <value_name>    some help text about this positional argument
-        statistics_.max_positional_align = std::max(statistics_.max_positional_align, positional_align);
+        statistics_.max_positional_align = (std::max) (statistics_.max_positional_align, positional_align);
       }
 
       statistics_collected_ = true;
@@ -1032,7 +1034,7 @@ namespace cap {
       }
       std::string help_text;
 
-      size_t max_width = std::min(HELP_MAX_ALIGN_WIDTH, term_width_);
+      size_t max_width = (std::min) (HELP_MAX_ALIGN_WIDTH, term_width_);
 
       // Create help text for flag arguments.
       if (!flags_.empty() && statistics_.show_flags) {

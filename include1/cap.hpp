@@ -16,15 +16,21 @@
 // #define CAP_COLORED_LOG
 
 #include <algorithm>
+#include <cctype>
 #include <climits>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <exception>
 #include <memory>
 #include <set>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace cap {
@@ -90,7 +96,7 @@ namespace cap {
     return pos == std::string::npos ? full_path : full_path.substr(pos + 1);
   }
 
-  std::string join(const std::vector<std::string> &strings, const std::string &delim) {
+  inline std::string join(const std::vector<std::string> &strings, const std::string &delim) {
     std::string delimited_string;
     if (strings.empty()) {
       return delimited_string;
@@ -105,7 +111,7 @@ namespace cap {
     return delimited_string;
   }
 
-  bool is_one_of(std::string *target, const std::vector<std::string> &candidates, bool ignore_case = false) {
+  inline bool is_one_of(std::string *target, const std::vector<std::string> &candidates, bool ignore_case = false) {
     if (ignore_case) {
       for (const auto &candidate : candidates) {
         if (candidate.size() == target->size()
@@ -125,7 +131,7 @@ namespace cap {
   // Wrap *one line* of text (words separated by spaces), the string after being
   // wrapped could be split into multiple lines. `wrap_at` should be larger than
   // `margin`.
-  void wrap_line(std::string *text, size_t margin, size_t wrap_at, bool add_margin) {
+  inline void wrap_line(std::string *text, size_t margin, size_t wrap_at, bool add_margin) {
     // Guard the documented precondition: a non-positive wrap window would underflow
     // `max_len` and spin forever, so degrade to "no wrapping" instead.
     if (wrap_at <= margin) {
@@ -164,7 +170,7 @@ namespace cap {
   }
 
   // Wrap *any line* of text. `wrap_at` should be larger than `margin`.
-  std::string wrap_text(const std::string &text, size_t margin, size_t wrap_at) {
+  inline std::string wrap_text(const std::string &text, size_t margin, size_t wrap_at) {
     size_t i = 0, j = 0;
     size_t len = text.size();
     std::string wrapped_text;
@@ -1211,7 +1217,7 @@ namespace cap {
   };
 
   // Builds a `positional` with a specific positional argument name, the name cannot be empty.
-  positional_builder positional::build(std::string name) {
+  inline positional_builder positional::build(std::string name) {
     return positional_builder(std::move(name));
   }
 
@@ -2515,7 +2521,7 @@ namespace cap {
           }
           // |FLAGS:
           // |    -a, --all    some help text about this flag
-          statistics_.max_flag_align = std::max(statistics_.max_flag_align, flag_align);
+          statistics_.max_flag_align = (std::max) (statistics_.max_flag_align, flag_align);
         }
       }
 
@@ -2550,7 +2556,7 @@ namespace cap {
           option_align += 3 /* for ` <>` */ + value_name.size() + 4 /* indent between argument and help */;
           // |OPTIONS:
           // |    -a, --all <value_name>    some help text about this option
-          statistics_.max_option_align = std::max(statistics_.max_option_align, option_align);
+          statistics_.max_option_align = (std::max) (statistics_.max_option_align, option_align);
         }
       }
 
@@ -2562,7 +2568,7 @@ namespace cap {
         }
         // |ARGS:
         // |    <value_name>    some help text about this positional argument
-        statistics_.max_positional_align = std::max(statistics_.max_positional_align, positional_align);
+        statistics_.max_positional_align = (std::max) (statistics_.max_positional_align, positional_align);
       }
 
       statistics_collected_ = true;
@@ -2710,7 +2716,7 @@ namespace cap {
       }
       std::string help_text;
 
-      size_t max_width = std::min(HELP_MAX_ALIGN_WIDTH, term_width_);
+      size_t max_width = (std::min) (HELP_MAX_ALIGN_WIDTH, term_width_);
 
       // Create help text for flag arguments.
       if (!flags_.empty() && statistics_.show_flags) {
@@ -3830,7 +3836,7 @@ namespace cap {
 
         size_t subcommand_align = 4 /* indent before the subcommand name */ + max_subcommand_name_length_
             + 4 /* indent between subcommand and description */;
-        size_t max_width = std::min(HELP_MAX_ALIGN_WIDTH, app_parser_.term_width_);
+        size_t max_width = (std::min) (HELP_MAX_ALIGN_WIDTH, app_parser_.term_width_);
 
         bool start_help_at_newline = false;
         if (subcommand_align >= max_width) {
@@ -3957,7 +3963,7 @@ namespace cap {
 
         size_t subcommand_align = 4 /* indent before the subcommand name */ + max_subcommand_name_length_
             + 4 /* indent between subcommand and description */;
-        size_t max_width = std::min(HELP_MAX_ALIGN_WIDTH, app_parser_.term_width_);
+        size_t max_width = (std::min) (HELP_MAX_ALIGN_WIDTH, app_parser_.term_width_);
         bool start_help_at_newline = false;
         if (subcommand_align >= max_width) {
           start_help_at_newline = true;
@@ -4388,7 +4394,7 @@ namespace cap {
     // Adds a subcommand for the program.
     app_builder &add_subcommand(const subcommand &sub) {
       subcommand_assert(sub);
-      app_.max_subcommand_name_length_ = std::max(app_.max_subcommand_name_length_, sub.name_.size());
+      app_.max_subcommand_name_length_ = (std::max) (app_.max_subcommand_name_length_, sub.name_.size());
       if (!sub.is_hidden) {
         app_.subcommands_not_all_hidden_ = true;
       }
@@ -4546,7 +4552,7 @@ namespace cap {
   };
 
   // Builds an `app` with a specific app name.
-  app_builder app::build(const std::string &name) {
+  inline app_builder app::build(const std::string &name) {
     return app_builder(name);
   }
 

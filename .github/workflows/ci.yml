@@ -1,0 +1,147 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    name: ${{ matrix.os }} (${{ matrix.compiler }}, C++${{ matrix.cxx_std }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            compiler: g++
+            cxx_std: 11
+          - os: ubuntu-latest
+            compiler: g++
+            cxx_std: 14
+          - os: ubuntu-latest
+            compiler: g++
+            cxx_std: 17
+          - os: ubuntu-latest
+            compiler: g++
+            cxx_std: 20
+          - os: ubuntu-latest
+            compiler: clang++
+            cxx_std: 11
+          - os: ubuntu-latest
+            compiler: clang++
+            cxx_std: 20
+          - os: macos-latest
+            compiler: clang++
+            cxx_std: 11
+          - os: macos-latest
+            compiler: clang++
+            cxx_std: 20
+          - os: windows-latest
+            compiler: msvc
+            cxx_std: 14
+          - os: windows-latest
+            compiler: msvc
+            cxx_std: 17
+          - os: windows-latest
+            compiler: msvc
+            cxx_std: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configure
+        shell: bash
+        run: |
+          if [ "${{ matrix.compiler }}" != "msvc" ]; then
+            export CXX="${{ matrix.compiler }}"
+          fi
+          cmake -S . -B build \
+            -DCMAKE_CXX_STANDARD=${{ matrix.cxx_std }} \
+            -DCMAKE_CXX_STANDARD_REQUIRED=ON \
+            -DCMAKE_CXX_EXTENSIONS=OFF
+
+      - name: Build
+        run: cmake --build build --config Release --parallel
+
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure
+
+  hygiene:
+    name: Hygiene (single-header, format, lint, make test)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang-format clang-tidy
+
+      - name: Check single header is up to date
+        run: make check-single-header
+
+      - name: Check formatting
+        run: make format-check
+
+      - name: Run clang-tidy
+        run: make lint
+
+      - name: Run make test
+        run: make test
+
+  cmake-install:
+    name: CMake install & consumer (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build and install cap component
+        shell: bash
+        run: |
+          mkdir -p install-prefix
+          PREFIX="$(cd install-prefix && (pwd -W 2>/dev/null || pwd))"
+          cmake -S . -B build
+          cmake --build build --config Release --parallel
+          cmake --install build --config Release --component cap --prefix "$PREFIX"
+
+      - name: Build and run standalone consumer
+        shell: bash
+        run: |
+          PREFIX="$(cd install-prefix && (pwd -W 2>/dev/null || pwd))"
+          mkdir -p consumer
+          cat > consumer/CMakeLists.txt << 'EOF'
+          cmake_minimum_required(VERSION 3.10)
+          project(cap_consumer LANGUAGES CXX)
+          find_package(cap CONFIG REQUIRED)
+          add_executable(cap_consumer main.cpp)
+          target_link_libraries(cap_consumer PRIVATE cap::cap)
+          EOF
+          cat > consumer/main.cpp << 'EOF'
+          #include <iostream>
+          #include "cap.hpp"
+          int main() {
+            cap::app tool = cap::app::build("consumer")
+                                .add_flag(cap::flag::build("ok").arg_short('o').arg_long("ok"));
+            auto m = tool.parse_list({"consumer", "--ok"});
+            return m.is_present("ok") ? 0 : 1;
+          }
+          EOF
+          cmake -S consumer -B consumer/build -DCMAKE_PREFIX_PATH="$PREFIX"
+          cmake --build consumer/build --config Release --parallel
+          if [ -f consumer/build/Release/cap_consumer.exe ]; then
+            ./consumer/build/Release/cap_consumer.exe
+          else
+            ./consumer/build/cap_consumer
+          fi

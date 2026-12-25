@@ -1,0 +1,39 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Verify and publish ${{ github.ref_name }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Verify tests and single header
+        run: |
+          make test
+          make check-single-header
+
+      - name: Stage release assets
+        run: |
+          mkdir -p release-assets
+          cp include1/cap.hpp release-assets/cap.hpp
+          cd release-assets
+          sha256sum cap.hpp > cap.hpp.sha256
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            release-assets/cap.hpp \
+            release-assets/cap.hpp.sha256 \
+            --generate-notes \
+            --title "$GITHUB_REF_NAME"

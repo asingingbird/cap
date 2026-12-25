@@ -2,6 +2,8 @@
 #define CAP_COMMON_H
 
 #include <algorithm>
+#include <cctype>
+#include <cstdio>
 #include <string>
 #include <vector>
 
@@ -65,7 +67,7 @@ namespace cap {
     return pos == std::string::npos ? full_path : full_path.substr(pos + 1);
   }
 
-  std::string join(const std::vector<std::string> &strings, const std::string &delim) {
+  inline std::string join(const std::vector<std::string> &strings, const std::string &delim) {
     std::string delimited_string;
     if (strings.empty()) {
       return delimited_string;
@@ -80,7 +82,7 @@ namespace cap {
     return delimited_string;
   }
 
-  bool is_one_of(std::string *target, const std::vector<std::string> &candidates, bool ignore_case = false) {
+  inline bool is_one_of(std::string *target, const std::vector<std::string> &candidates, bool ignore_case = false) {
     if (ignore_case) {
       for (const auto &candidate : candidates) {
         if (candidate.size() == target->size()
@@ -100,7 +102,7 @@ namespace cap {
   // Wrap *one line* of text (words separated by spaces), the string after being
   // wrapped could be split into multiple lines. `wrap_at` should be larger than
   // `margin`.
-  void wrap_line(std::string *text, size_t margin, size_t wrap_at, bool add_margin) {
+  inline void wrap_line(std::string *text, size_t margin, size_t wrap_at, bool add_margin) {
     // Guard the documented precondition: a non-positive wrap window would underflow
     // `max_len` and spin forever, so degrade to "no wrapping" instead.
     if (wrap_at <= margin) {
@@ -139,7 +141,7 @@ namespace cap {
   }
 
   // Wrap *any line* of text. `wrap_at` should be larger than `margin`.
-  std::string wrap_text(const std::string &text, size_t margin, size_t wrap_at) {
+  inline std::string wrap_text(const std::string &text, size_t margin, size_t wrap_at) {
     size_t i = 0, j = 0;
     size_t len = text.size();
     std::string wrapped_text;

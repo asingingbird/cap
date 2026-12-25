@@ -54,7 +54,7 @@ app build_app() {
   return player;
 }
 
-int main(int argc, const char** argv) {
+int main(int argc, const char **argv) {
   app player = build_app();
   arg_matches matches = player.parse(argc, argv);
 
@@ -62,7 +62,7 @@ int main(int argc, const char** argv) {
   cout << "Start playing video " << video_to_play << " ..." << endl;
   if (matches.is_present("subtitle")) {
     cout << "Using subtitles:" << endl;
-    for (const auto& sub : matches.values_of("subtitle")) {
+    for (const auto &sub : matches.values_of("subtitle")) {
       cout << "    " << sub << endl;
     }
   }
@@ -87,7 +87,7 @@ int main(int argc, const char** argv) {
   }
 
   cout << endl << "All arguments provided: " << endl;
-  for (const auto& arg : matches.matched_sequence()) {
+  for (const auto &arg : matches.matched_sequence()) {
     cout << "    " << arg << endl;
   }
 }
