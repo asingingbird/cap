@@ -10,7 +10,7 @@
 #   make uninstall       remove installed cap headers and calc
 #   make format          format all sources in place (clang-format) and regenerate the single header
 #   make format-check    check formatting without modifying (CI-friendly)
-#   make lint            run static analysis (clang-tidy / cppcheck)
+#   make lint            run static analysis (clang-tidy)
 #   make clean           remove build artifacts
 #   make help            list available targets
 #
@@ -35,6 +35,7 @@ EXAMPLES_DIR := examples
 # Sources
 TEST_SRC        := $(TESTS_DIR)/test_cap.cpp
 RELEASE_TEST_SRC := $(TESTS_DIR)/test_cap_release.cpp
+NO_EXC_TEST_SRC := $(TESTS_DIR)/test_cap_no_exceptions.cpp
 CALC_TEST_SRC   := $(TESTS_DIR)/test_calc.cpp
 CAP_HDRS        := $(wildcard $(INCLUDE_DIR)/*.hpp)
 EXAMPLE_SRCS    := $(wildcard $(EXAMPLES_DIR)/*.cpp)
@@ -79,10 +80,15 @@ $(BUILD_DIR)/test_cap_release: $(RELEASE_TEST_SRC) $(CAP_HDRS)
 
 MULTI_TU_SRCS   := $(TESTS_DIR)/test_cap_multi_tu_a.cpp $(TESTS_DIR)/test_cap_multi_tu_b.cpp
 
-$(BUILD_DIR)/test_calc: $(CALC_TEST_SRC) $(EXAMPLES_DIR)/calc.hpp $(EXAMPLES_DIR)/calc_engine.hpp
+$(BUILD_DIR)/test_calc: $(CALC_TEST_SRC) $(EXAMPLES_DIR)/calc.hpp $(EXAMPLES_DIR)/calc_engine.hpp $(CAP_HDRS)
 	@mkdir -p $(BUILD_DIR)
 	@echo "Building calc tests ..."
 	@$(CXX) $(CXXFLAGS) -I$(INCLUDE_DIR) -I$(TESTS_DIR) -o $@ $(CALC_TEST_SRC)
+
+$(BUILD_DIR)/test_cap_no_exceptions: $(NO_EXC_TEST_SRC) $(CAP_HDRS)
+	@mkdir -p $(BUILD_DIR)
+	@echo "Building no-exceptions test ..."
+	@$(CXX) $(CXXFLAGS) -fno-exceptions -DCAP_NO_EXCEPTIONS -I$(INCLUDE_DIR) -o $@ $(NO_EXC_TEST_SRC)
 
 $(BUILD_DIR)/test_cap_multi_tu: $(MULTI_TU_SRCS) $(CAP_HDRS)
 	@mkdir -p $(BUILD_DIR)
@@ -95,16 +101,18 @@ $(BUILD_DIR)/test_cap_single_multi_tu: $(MULTI_TU_SRCS) $(SINGLE_DIR)/cap.hpp
 	@$(CXX) $(CXXFLAGS) -I$(SINGLE_DIR) -o $@ $(MULTI_TU_SRCS)
 
 # Build and run every test suite: the cap library against both the modular
-# headers and the generated single header, plus the calc example's tests and
-# multi-TU linkage checks.
+# headers and the generated single header, plus release mode, no-exceptions,
+# calc example tests, and multi-TU linkage checks.
 .PHONY: test
-test: $(BUILD_DIR)/test_cap $(BUILD_DIR)/test_cap_single $(BUILD_DIR)/test_cap_release $(BUILD_DIR)/test_calc $(BUILD_DIR)/test_cap_multi_tu $(BUILD_DIR)/test_cap_single_multi_tu
+test: $(BUILD_DIR)/test_cap $(BUILD_DIR)/test_cap_single $(BUILD_DIR)/test_cap_release $(BUILD_DIR)/test_cap_no_exceptions $(BUILD_DIR)/test_calc $(BUILD_DIR)/test_cap_multi_tu $(BUILD_DIR)/test_cap_single_multi_tu
 	@echo "Running cap tests (modular headers) ..."
 	@$(BUILD_DIR)/test_cap
 	@echo "Running cap tests (single header) ..."
 	@$(BUILD_DIR)/test_cap_single
 	@echo "Running cap tests (release mode, NDEBUG) ..."
 	@$(BUILD_DIR)/test_cap_release
+	@echo "Running cap tests (no exceptions) ..."
+	@$(BUILD_DIR)/test_cap_no_exceptions
 	@echo "Running calc tests ..."
 	@$(BUILD_DIR)/test_calc
 	@echo "Running multi-TU test (modular headers) ..."
@@ -117,7 +125,7 @@ test: $(BUILD_DIR)/test_cap $(BUILD_DIR)/test_cap_single $(BUILD_DIR)/test_cap_r
 .PHONY: build
 build: $(EXAMPLE_BINS)
 
-$(BUILD_DIR)/%: $(EXAMPLES_DIR)/%.cpp
+$(BUILD_DIR)/%: $(EXAMPLES_DIR)/%.cpp $(CAP_HDRS)
 	@mkdir -p $(BUILD_DIR)
 	@echo "Building example $< ..."
 	@$(CXX) $(CXXFLAGS) -I$(INCLUDE_DIR) -o $@ $<
@@ -147,17 +155,18 @@ check-single-header: $(BUILD_DIR)/generate_single_header
 
 # ---- install / uninstall (Unix; on Windows use the CMake install) ----------
 
-$(BUILD_DIR)/calc: $(EXAMPLES_DIR)/calc.cpp $(EXAMPLES_DIR)/calc.hpp $(EXAMPLES_DIR)/calc_engine.hpp
+$(BUILD_DIR)/calc: $(EXAMPLES_DIR)/calc.cpp $(EXAMPLES_DIR)/calc.hpp $(EXAMPLES_DIR)/calc_engine.hpp $(CAP_HDRS)
 	@mkdir -p $(BUILD_DIR)
 	@echo "Building example $< ..."
 	@$(CXX) $(CXXFLAGS) -I$(INCLUDE_DIR) -o $@ $(EXAMPLES_DIR)/calc.cpp
 
-# Install the header-only cap library (headers + license).
+# Install the amalgamated single header and license.
 .PHONY: install_cap
 install_cap:
-	@echo "Installing cap headers to $(INCLUDEDIR) ..."
-	@mkdir -p "$(DESTDIR)$(INCLUDEDIR)"
-	@cp $(INCLUDE_DIR)/*.hpp "$(DESTDIR)$(INCLUDEDIR)/"
+	@echo "Installing cap single header to $(INCLUDEDIR)/cap.hpp ..."
+	@mkdir -p "$(DESTDIR)$(INCLUDEDIR)" "$(DESTDIR)$(PREFIX)/share/licenses/cap"
+	@cp $(SINGLE_DIR)/cap.hpp "$(DESTDIR)$(INCLUDEDIR)/cap.hpp"
+	@cp LICENSE "$(DESTDIR)$(PREFIX)/share/licenses/cap/LICENSE"
 	@echo "Installed cap."
 
 # Build and install the calc program.
@@ -174,8 +183,9 @@ install: install_cap install_calc
 
 .PHONY: uninstall
 uninstall:
-	@echo "Removing cap headers from $(INCLUDEDIR) and calc from $(BINDIR) ..."
-	@for f in $(notdir $(wildcard $(INCLUDE_DIR)/*.hpp)); do rm -f "$(DESTDIR)$(INCLUDEDIR)/$$f"; done
+	@echo "Removing cap header, license, and calc from $(PREFIX) ..."
+	@rm -f "$(DESTDIR)$(INCLUDEDIR)/cap.hpp"
+	@rm -f "$(DESTDIR)$(PREFIX)/share/licenses/cap/LICENSE"
 	@rm -f "$(DESTDIR)$(BINDIR)/calc"
 	@echo "Uninstalled."
 
@@ -255,7 +265,7 @@ help:
 	@echo "  uninstall      remove installed cap headers and calc"
 	@echo "  format         format sources (clang-format) and regenerate the single header"
 	@echo "  format-check   verify formatting without modifying files"
-	@echo "  lint           run static analysis (clang-tidy or cppcheck)"
+	@echo "  lint           run static analysis (clang-tidy)"
 	@echo "  clean          remove build artifacts"
 
 .DEFAULT_GOAL := help
