@@ -132,7 +132,7 @@ Input file: data.csv
 Output file: result.txt
 
 $ ./simple_example --help        # auto-generated help
-$ ./simple_example --version     # prints "simple_example 1.0"
+$ ./simple_example --version     # prints "1.0"
 ```
 
 ## Core Concepts
@@ -293,21 +293,23 @@ unsigned u   = matches["size"].as<unsigned long>();
 auto list    = matches["paths"].as<std::vector<int>>();  // for multiple() options
 ```
 
-Supported `T`: `char`, `short`, `int`, `long`, `long long`, their `unsigned`
-counterparts, `float`, `double`, `long double`, `std::string`, and
-`std::vector<...>` of any of these.
+Supported `T`: `bool`, `char`, `signed char` (`int8_t`), `short`, `int`, `long`,
+`long long`, their `unsigned` counterparts, `float`, `double`, `long double`,
+`std::string`, and `std::vector<...>` of any of these.
 
 - Integers are parsed as **decimal** (a leading `0` does *not* mean octal).
-- For a **flag**, numeric `as<T>()` yields `1` when present (use `occurrences_of()` for
-  the repeat count); `as<std::string>()` yields `"true"`.
+- `bool` accepts `true`/`1` and `false`/`0` (case-insensitive).
+- For a **flag**, numeric `as<T>()` yields `1` when present (`true` for `as<bool>()`;
+  use `occurrences_of()` for the repeat count); `as<std::string>()` yields `"true"`.
 
 ### `as_or` — conversion with a fallback
 
-`as_or` never throws; it returns a fallback if conversion fails, optionally reporting
-success:
+`as_or` never throws on conversion failure; it returns a fallback if converting the
+matched value fails, optionally reporting success. Check `is_present()` first, because
+`matches["name"]` throws `access_absent_argument` when the argument is absent:
 
 ```cpp
-int loops = matches["loop"].as_or(1);          // default to 1 on absence/failure
+int loops = matches.is_present("loop") ? matches["loop"].as_or(1) : 1;
 bool ok = false;
 int port = matches["port"].as_or(8080, &ok);   // ok == false if conversion failed
 ```
@@ -558,8 +560,8 @@ Define these **before** including `cap.hpp` to change behavior:
 | Macro | Effect |
 |---|---|
 | `CAP_ENABLE_DEBUG` | Enables build-time validation of your argument definitions (duplicate names, invalid shorts, illegal rule combinations, etc.). **On by default** unless `NDEBUG` is defined. |
-| `CAP_NO_EXCEPTIONS` | On error, print a message to `stderr` and `exit(-1)` instead of throwing. |
-| `CAP_COLORED_LOG` | Colorize error/warning log prefixes (only effective when `CAP_NO_EXCEPTIONS` is defined). |
+| `CAP_NO_EXCEPTIONS` | On error, print a message to `stderr` and `std::exit(EXIT_FAILURE)` instead of throwing. Compiles cleanly with `-fno-exceptions`. |
+| `CAP_COLORED_LOG` | Colorize error/warning log prefixes (colors error logs under `CAP_NO_EXCEPTIONS`, and colors `warning()` output in all modes). |
 
 `CAP_ENABLE_DEBUG` is a **developer aid**: it catches mistakes in *your* `cap` setup while
 you build and test. Release builds (`-DNDEBUG`) drop these checks for performance — so make
@@ -601,15 +603,16 @@ path. Define `CAP_NO_EXCEPTIONS` to make `cap` print and `exit(-1)` instead of t
 The simplest way to build and test during development is the provided `Makefile`:
 
 ```console
-$ make build         # build all example programs into build/
-$ make test          # build + run all test suites (cap modular, cap single header, cap release, calc)
-$ make single-header # regenerate include1/cap.hpp from include/
-$ make format        # clang-format sources, then regenerate the single header
-$ make format-check  # verify formatting without modifying files (CI-friendly)
-$ make lint          # static analysis (clang-tidy)
-$ make install       # install the cap headers and the calc program
-$ make clean         # remove build artifacts
-$ make help          # list all targets
+$ make build               # build all example programs into build/
+$ make test                # build + run all test suites (modular, single, release, no-exceptions, calc, multi-TU)
+$ make single-header       # regenerate include1/cap.hpp from include/
+$ make check-single-header # verify include1/cap.hpp matches include/ (CI-friendly)
+$ make format              # clang-format sources, then regenerate the single header
+$ make format-check        # verify formatting without modifying files (CI-friendly)
+$ make lint                # static analysis (clang-tidy)
+$ make install             # install the single header cap.hpp, license, and calc
+$ make clean               # remove build artifacts
+$ make help                # list all targets
 ```
 
 `format` and `lint` require `clang-format` / `clang-tidy`; if a tool
@@ -621,15 +624,20 @@ Alternatively, build with CMake:
 ```console
 $ cmake -B build
 $ cmake --build build
-$ ctest --test-dir build      # runs test_cap, test_cap_single, test_cap_release and test_calc
+$ ctest --test-dir build      # runs all 7 test targets
 ```
 
-When `cap` is the top-level project, CMake builds:
+When `CAP_BUILD_TESTS` / `CAP_BUILD_EXAMPLES` are enabled (default `ON` when `cap` is
+the top-level project), CMake builds:
 
 - `test_cap` — the test suite against the modular headers (`include/`).
 - `test_cap_single` — the same suite against the single header (`include1/`).
 - `test_cap_release` — release-mode tests (`-DNDEBUG`, `CAP_ENABLE_DEBUG` off) covering the
   release-only code paths the debug suite cannot reach.
+- `test_cap_no_exceptions` — standalone test compiled with `-DCAP_NO_EXCEPTIONS` (and
+  `-fno-exceptions` on GCC/Clang).
+- `test_cap_multi_tu` / `test_cap_single_multi_tu` — two-translation-unit linkage tests
+  against modular and single headers.
 - `test_calc` — tests for the `calc` example's expression engine.
 - `calc` — a command line calculator demonstrating every cap feature.
 - `video_player` — a smaller single-command example.
@@ -654,6 +662,10 @@ $ ./build/generate_single_header -i include -o include1
 `cap` exports a CMake interface target, so consumers can pull it in two ways.
 
 **Installed package:**
+
+`cmake --install` and `make install_cap` install the single amalgamated header `cap.hpp`
+(plus the license and CMake config) so shared include directories are not polluted with
+generic header names:
 
 ```console
 $ cmake --install build --prefix /your/prefix
@@ -682,7 +694,7 @@ to your include path and `#include "cap.hpp"`.
   `add_flag` / `add_option` / `add_positional` / `add_subcommand`, then assign to a
   `cap::app` (implicit conversion).
 - `app::parse(argc, argv) -> arg_matches`
-- `app::parse_string("prog -v ...") -> arg_matches`
+- `app::parse_string("prog -v ...") -> arg_matches` (splits on whitespace only; does not interpret shell quotes)
 - `app::parse_list({"prog", "-v", ...}) -> arg_matches`
   - For `parse_string` / `parse_list`, the **first** token is treated as the program name
     (like `argv[0]`).
@@ -699,12 +711,13 @@ full method lists.)
 
 ### `arg_matches`
 
-`is_present`, `occurrences_of`, `value_of`, `values_of`, `operator[]`, `arg_list`,
-`matched_sequence`, `is_subcommand`, `is_subcommand(name)`, `subcommand`.
+`is_present`, `occurrences_of`, `value_of`, `values_of`, `reversed_of`, `operator[]`,
+`arg_list`, `matched_sequence`, `is_subcommand`, `is_subcommand(name)`, `subcommand`.
 
 ### `matched_arg` (returned by `operator[]`)
 
-`as<T>()`, `as_or<T>(fallback, *is_ok=nullptr)`, `is_long`, `is_short`, `is_reversed`.
+`as<T>()`, `as_or<T>(fallback, *is_ok=nullptr)`, `is_long`, `is_short`, `is_reversed`,
+`is_reversed(size_t)`.
 
 ## License
 
